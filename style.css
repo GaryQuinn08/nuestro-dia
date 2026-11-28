@@ -436,3 +436,8 @@ body:has(.wrapped:modal){overflow:hidden}
 .saga-row.dragging{opacity:.75;outline:2px solid var(--rose);border-radius:14px}
 .saga-list.drag .mc-panel,.saga-list.drag .w-controls,.saga-list.drag .saga-edit{display:none}
 .saga-list.drag .w{padding:10px 0;gap:6px;user-select:none}
+
+.cr-import{margin:12px 0;color:var(--ink-2);font-size:.88rem}
+.cr-import summary,.cr-episodes summary{cursor:pointer}
+.cr-import p,.cr-episodes p{margin:6px 0;overflow-wrap:anywhere}
+.cr-episodes{margin:7px 0;color:var(--ink-2);font-size:.78rem}

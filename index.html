@@ -94,6 +94,11 @@
     <section class="panel" id="tab-ver" hidden>
       <h2>Nuestro Catálogo</h2>
       <p class="lead">Series, animes, películas y juegos con puntuación individual y promedio de pareja.</p>
+      <details class="cr-import" id="cr-import" hidden>
+        <summary>Sincronizar Crunchyroll</summary>
+        <p id="cr-import-status" role="status"></p>
+        <button type="button" class="btn ghost" id="cr-import-control" hidden>Activar sincronización</button>
+      </details>
       <form class="form" id="f-watch" autocomplete="off">
         <div class="f input-wrapper">
           <label class="cap" for="w-title">Buscar título (español, inglés o romaji)</label>
