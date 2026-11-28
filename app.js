@@ -1,8 +1,6 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signOut } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
-import { getFirestore, collection, doc, addDoc, setDoc, updateDoc, deleteDoc, onSnapshot, runTransaction } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
-
-import { readCrunchyrollBatch, parseCrunchyrollHistory, matchCrunchyroll, crunchyrollPatch } from './stream-sync.js';
+import { getFirestore, collection, doc, addDoc, setDoc, updateDoc, deleteDoc, onSnapshot } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
 const firebaseConfig = {
   apiKey: 'AIzaSyAZQFSKasHuCwg1I--hrvfT75nQJvdAyxU',
@@ -867,7 +865,6 @@ const firebaseConfig = {
             h('h3', { class: 'w-title', text: w.title }),
             h('p', { class: 'w-meta', text: [KINDS[w.kind] || 'Serie', w.platform].filter(Boolean).join(' · ') }),
             sagaControl(w),
-            renderCrunchyrollEpisodes(w),
             h('div', { class: 'w-controls', style: 'margin-top:10px' },
               h('div', { class: 'seg', role: 'group', 'aria-label': 'Estado' }, WSTAT.map(function (s) {
                 return h('button', { type: 'button', class: 'seg-b' + (status === s[0] ? ' on' : ''), 'aria-pressed': String(status === s[0]),
@@ -900,147 +897,6 @@ const firebaseConfig = {
       if (placed[w.saga]) return;
       placed[w.saga] = true;
       ul.append(buildSaga(w.saga, sagas[w.saga], buildItem));
-    });
-  }
-
-  function renderCrunchyrollEpisodes(w) {
-    var episodes = Object.values(w.crunchyroll?.watched || {}).filter(Boolean);
-    if (!episodes.length) return null;
-    var label = function (entry) { return (entry.season ? 'T' + entry.season + ' ' : '') + 'E' + entry.episode; };
-    episodes.sort(function (a, b) { return (b.season || 1) - (a.season || 1) || b.episode - a.episode; });
-    var labels = Array.from(new Set(episodes.map(label)));
-    return h('details', { class: 'cr-episodes' },
-      h('summary', { text: 'Crunchyroll · ' + labels.length + pl(labels.length, ' episodio visto', ' episodios vistos') }),
-      h('p', { text: labels.join(' · ') }));
-  }
-
-  var crunchyrollBatch = [];
-  var crunchyrollConnected = false;
-  var crunchyrollPasted = [];
-  var crunchyrollPasteMessage = '';
-  var crunchyrollBusy = false;
-  var crunchyrollResync = false;
-  var crunchyrollFailed = false;
-  var crunchyrollUser = null;
-
-  function crunchyrollEnabled() {
-    try { return S.uid && localStorage.getItem('nd-crunchyroll:' + S.uid) === 'true'; }
-    catch (_) { return false; }
-  }
-
-  function renderCrunchyroll() {
-    var panel = $('#cr-import'), control = $('#cr-import-control'), state = $('#cr-import-status');
-    panel.hidden = !S.uid;
-    var enabled = crunchyrollEnabled();
-    var count = matchCrunchyroll(S.watch, crunchyrollBatch).length;
-    control.hidden = !enabled && !count;
-    control.disabled = crunchyrollBusy;
-    control.textContent = enabled ? 'Pausar sincronización automática' : 'Activar sincronización automática';
-    state.hidden = !crunchyrollConnected && !enabled;
-    state.textContent = crunchyrollBusy ? 'Guardando episodios vistos…'
-      : crunchyrollFailed ? 'No se pudo guardar. Se reintentará al abrir el historial o recargar Nuestro Día.'
-      : !crunchyrollConnected ? 'Abre el historial de Crunchyroll con la extensión de Nuestro Día.'
-      : enabled ? (count ? 'Sincronización activa en este navegador.' : 'Sincronización activa. Todavía no hay coincidencias.')
-      : count ? count + pl(count, ' título coincide con el catálogo.', ' títulos coinciden con el catálogo.')
-      : 'Este historial no coincide con títulos de tu catálogo.';
-
-    var input = $('#cr-history-text'), save = $('#cr-history-save');
-    var candidates = wrappedReads.watch ? matchCrunchyroll(S.watch, crunchyrollPasted) : [];
-    var fresh = wrappedReads.watch ? crunchyrollGroups(crunchyrollPasted).length : 0;
-    input.disabled = crunchyrollBusy;
-    save.disabled = crunchyrollBusy || !fresh;
-    $('#cr-history-status').textContent = crunchyrollPasteMessage || (!input.value.trim() ? ''
-      : !wrappedReads.watch ? 'El catálogo todavía no está disponible.'
-      : !crunchyrollPasted.length ? 'No encontré episodios con la etiqueta Visto. Copia el texto desde Historial.'
-      : fresh ? fresh + pl(fresh, ' título del catálogo tendrá episodios nuevos.', ' títulos del catálogo tendrán episodios nuevos.')
-      : candidates.length ? 'Los episodios que coinciden ya están guardados.'
-      : 'Ningún título del texto coincide con el catálogo.');
-  }
-
-  function crunchyrollGroups(rows) {
-    return matchCrunchyroll(S.watch, rows).filter(function (group) {
-      var w = S.watch.find(function (item) { return item.id === group[0]; });
-      return w && crunchyrollPatch(w, group[1]);
-    });
-  }
-
-  function syncCrunchyroll(pasted) {
-    if (!S.uid || !wrappedReads.watch || (!pasted && !crunchyrollEnabled())) return;
-    if (crunchyrollBusy) {
-      if (!pasted) crunchyrollResync = true;
-      return;
-    }
-    var groups = crunchyrollGroups(pasted || crunchyrollBatch);
-    if (!groups.length) return;
-
-    var uid = S.uid;
-    crunchyrollBusy = true;
-    crunchyrollFailed = false;
-    if (pasted) crunchyrollPasteMessage = 'Guardando episodios…';
-    renderCrunchyroll();
-    runTransaction(db, async function (transaction) {
-      var docs = await Promise.all(groups.map(function (group) {
-        return transaction.get(doc(db, 'watch', group[0]));
-      }));
-      if (S.uid !== uid || (!pasted && !crunchyrollEnabled())) return 0;
-      var updated = 0;
-      docs.forEach(function (snapshot, i) {
-        if (!snapshot.exists()) return;
-        var w = { ...snapshot.data(), id: snapshot.id };
-        var group = groups[i];
-        if (!matchCrunchyroll([w], group[1]).length) return;
-        var patch = crunchyrollPatch(w, group[1]);
-        if (patch) {
-          transaction.update(snapshot.ref, patch);
-          updated++;
-        }
-      });
-      return updated;
-    }).then(function (updated) {
-      if (pasted && S.uid === uid) {
-        crunchyrollPasteMessage = updated ? 'Episodios importados al catálogo.' : 'No hubo episodios nuevos que guardar.';
-        crunchyrollPasted = [];
-        $('#cr-history-text').value = '';
-      }
-    }).catch(function () {
-      if (S.uid !== uid) return;
-      if (pasted) crunchyrollPasteMessage = 'No se pudieron guardar los episodios. Vuelve a intentar.';
-      else crunchyrollFailed = true;
-    }).finally(function () {
-      crunchyrollBusy = false;
-      renderCrunchyroll();
-      if (crunchyrollResync) {
-        crunchyrollResync = false;
-        if (!crunchyrollFailed) syncCrunchyroll();
-      }
-    });
-  }
-
-  function setupCrunchyroll() {
-    $('#cr-history-text').addEventListener('input', function () {
-      crunchyrollPasted = parseCrunchyrollHistory(this.value);
-      crunchyrollPasteMessage = '';
-      renderCrunchyroll();
-    });
-    $('#cr-history-save').addEventListener('click', function () {
-      syncCrunchyroll(crunchyrollPasted);
-    });
-    window.addEventListener('message', function (event) {
-      if (event.source !== window || event.origin !== location.origin || event.data?.type !== 'nd.crunchyroll.history.v1' ||
-          !S.uid || crunchyrollUser !== S.uid) return;
-      crunchyrollConnected = true;
-      crunchyrollFailed = false;
-      crunchyrollBatch = readCrunchyrollBatch(event.data.rows);
-      renderCrunchyroll();
-      syncCrunchyroll();
-    });
-    $('#cr-import-control').addEventListener('click', function () {
-      if (!S.uid) return;
-      try { localStorage.setItem('nd-crunchyroll:' + S.uid, String(!crunchyrollEnabled())); }
-      catch (_) { toast('El navegador no pudo guardar la configuración de Crunchyroll.'); return; }
-      crunchyrollFailed = false;
-      renderCrunchyroll();
-      syncCrunchyroll();
     });
   }
 
@@ -2315,7 +2171,6 @@ const firebaseConfig = {
     setupNotifications();
     setupDeepLink();
     setupWrapped();
-    setupCrunchyroll();
 
     try {
       var app = initializeApp(firebaseConfig);
@@ -2335,13 +2190,6 @@ const firebaseConfig = {
       onAuthStateChanged(auth, function (user) {
         closeWrapped();
         wrappedReads = {};
-        crunchyrollUser = user?.uid || null;
-        crunchyrollBatch = [];
-        crunchyrollPasted = [];
-        crunchyrollPasteMessage = '';
-        $('#cr-history-text').value = '';
-        crunchyrollConnected = false;
-        crunchyrollFailed = false;
         if (user) {
           S.uid = user.uid;
           saveDevice().catch(function () {});
@@ -2358,8 +2206,6 @@ const firebaseConfig = {
           unsubs = [];
         }
         refreshWrapped();
-        renderCrunchyroll();
-        if (user) window.postMessage({ type: 'nd.crunchyroll.request.v1' }, location.origin);
       });
     } catch (e) {
       $('#offline').hidden = false;
@@ -2381,10 +2227,6 @@ const firebaseConfig = {
         });
         S.loaded[col] = true;
         renderAll();
-        if (col === 'watch') {
-          renderCrunchyroll();
-          if (!crunchyrollFailed) syncCrunchyroll();
-        }
       }, function () {
         if (WRAPPED_COLLECTIONS.includes(col)) wrappedReads[col] = false;
         S.loaded[col] = true;
