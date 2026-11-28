@@ -1362,199 +1362,276 @@ const firebaseConfig = {
 
 
   /* ---------- Wrapped (1 de enero → 2 de diciembre) ---------- */
-  // TEMPORAL: true = desbloqueado para ver el diseño. Volver a poner false cuando se acuerde el diseño.
-  var WRAPPED_PREVIEW = false;
+  var WRAPPED_PREVIEW_YEAR = 2026;
+  var WRAPPED_COLLECTIONS = ['events', 'watch', 'plans', 'todos', 'memories', 'letters'];
+  var WRAPPED_KINDS = { serie: 'Series', pelicula: 'Películas', anime: 'Anime', juego: 'Videojuegos' };
+  var WRAPPED_SAFE_TITLES = new Set([
+    'actividad al aire libre', 'cafe', 'cafe y libreria', 'cafe y libros', 'cafe juntos', 'caminar',
+    'caminata', 'caminata al atardecer', 'cena', 'cena especial en casa', 'cena juntos', 'cine',
+    'cita de podcasts', 'cocinar juntos', 'cocinar algo nuevo juntos', 'comida', 'compras',
+    'desayuno', 'desayuno juntos', 'ejercicio', 'helado', 'juegos de mesa', 'maraton en pijama',
+    'museo', 'noche de cine', 'noche de juegos', 'paseo', 'paseo en bici', 'paseo por el parque',
+    'pelicula', 'pelicula en casa', 'picnic', 'picnic en el parque', 'podcast', 'salida al cine',
+    'visita al museo', 'ver anime', 'ver una pelicula', 'ver una serie'
+  ]);
+  var WRAPPED_SAFE_NOTES = new Set(['', 'en casa', 'juntos', 'pendiente', 'plan pendiente', 'por confirmar']);
+  var wrappedReads = {};
+  var wrappedEl = null;
+
   function wrappedRange() {
-    // 28 nov: aparece bloqueado · 2 dic: se abre · 31 dic: último día · después se oculta hasta el siguiente 28 nov.
     var t = todayISO(), y = new Date().getFullYear();
     var unlock = y + '-12-02';
+    var preview = y === WRAPPED_PREVIEW_YEAR && t < unlock;
     return {
-      y: y, from: y + '-01-01', to: unlock,
-      visible: WRAPPED_PREVIEW || (t >= y + '-11-28' && t <= y + '-12-31'),
-      ready: WRAPPED_PREVIEW || t >= unlock,
+      y: y, from: y + '-01-01', to: unlock, preview: preview,
+      visible: preview || (t >= y + '-11-28' && t <= y + '-12-31'),
+      ready: preview || t >= unlock,
       daysLeft: Math.max(0, dayDiff(t, unlock))
     };
   }
-  function inISO(d, r) { return !!d && d >= r.from && d <= r.to; }
+  function inISO(d, r) { return typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= r.from && d <= r.to; }
   function tsISO(t) { return t ? iso(new Date(t)) : ''; }
-  function topKey(map) {
-    var best = null;
-    Object.keys(map).forEach(function (k) { if (best === null || map[k] > map[best]) best = k; });
-    return best;
-  }
 
-  function wrappedStats() {
-    var r = wrappedRange();
-    var ev = S.events.filter(function (e) { return inISO(e.date, r); });
-    var cat = {}, month = {};
-    ev.forEach(function (e) {
-      cat[e.cat || 'otro'] = (cat[e.cat || 'otro'] || 0) + 1;
-      var m = Number(String(e.date).slice(5, 7)) - 1;
-      month[m] = (month[m] || 0) + 1;
-    });
-    var seen = S.watch.filter(function (w) { return w.status === 'terminado' && inISO(tsISO(w.finishedAt || w.createdAt), r); });
-    var kinds = {};
-    seen.forEach(function (w) { kinds[w.kind] = (kinds[w.kind] || 0) + 1; });
-    var rated = seen.map(function (w) { return { w: w, avg: calcMetacritic(w).avg }; })
-      .filter(function (x) { return x.avg !== null; }).sort(function (a, b) { return b.avg - a.avg; });
-    var letters = S.letters.filter(function (l) { return inISO(tsISO(l.createdAt), r); });
-    var byA = letters.filter(function (l) { return l.from === 'a'; }).length;
-    var mem = S.memories.filter(function (m) { return inISO(m.date || tsISO(m.createdAt), r); });
-    var todosAll = S.todos.filter(function (t) { return inISO(tsISO(t.createdAt), r); });
-    var todosDoneList = todosAll.filter(function (t) { return t.done; });
-    var todosDone = todosDoneList.length;
-    var todosBy = { a: 0, b: 0, both: 0 };
-    todosDoneList.forEach(function (t) { todosBy[t.who === 'a' || t.who === 'b' ? t.who : 'both']++; });
-    var plansDone = S.plans.filter(function (p) { return p.status === 'hecha' && inISO(p.date || tsISO(p.createdAt), r); }).length;
-    return {
-      r: r, events: ev, evDone: ev.filter(function (e) { return e.done; }).length,
-      topCat: topKey(cat), topMonth: topKey(month), cat: cat,
-      seen: seen, kinds: kinds, rated: rated,
-      letters: letters.length, lettersA: byA, lettersB: letters.length - byA,
-      mem: mem, todosAll: todosAll.length, todosDone: todosDone, todosBy: todosBy, plansDone: plansDone
-    };
+  function safeWrappedActivity(event) {
+    // La clasificación es local y conservadora. Ante texto libre que no reconocemos, se omite toda la actividad.
+    function safeText(value) {
+      if (typeof value !== 'string' || !/^[\p{L}\p{M}\s]*[.!?]*$/u.test(value.trim())) return null;
+      return norm(value);
+    }
+    var title = safeText(event.title);
+    var note = event.note == null ? '' : safeText(event.note);
+    return WRAPPED_SAFE_TITLES.has(title) && (WRAPPED_SAFE_NOTES.has(note) || WRAPPED_SAFE_TITLES.has(note));
   }
 
   function wrappedSlides() {
-    var st = wrappedStats(), slides = [];
-    var MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+    var r = wrappedRange();
+    var events = S.events.filter(function (e) { return inISO(e.date, r) && safeWrappedActivity(e); })
+      .sort(function (a, b) { return b.date.localeCompare(a.date); });
+    var seen = S.watch.filter(function (w) { return w.status === 'terminado' && inISO(tsISO(w.finishedAt || w.createdAt), r); })
+      .sort(function (a, b) { return (b.finishedAt || b.createdAt || 0) - (a.finishedAt || a.createdAt || 0); });
+    var kinds = Object.keys(WRAPPED_KINDS).map(function (key) {
+      return { label: WRAPPED_KINDS[key], count: seen.filter(function (w) { return w.kind === key; }).length };
+    }).filter(function (kind) { return kind.count; }).sort(function (a, b) { return b.count - a.count; });
+    var rated = seen.map(function (w) { return { w: w, avg: calcMetacritic(w).avg }; })
+      .filter(function (x) { return Number.isFinite(x.avg); }).sort(function (a, b) { return b.avg - a.avg; }).slice(0, 3);
+    var letters = S.letters.filter(function (l) { return inISO(tsISO(l.createdAt), r); });
+    var mem = S.memories.filter(function (m) { return inISO(m.date || tsISO(m.createdAt), r); });
+    var tasks = S.todos.filter(function (t) { return !t.done; })
+      .sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
+    var queue = S.watch.filter(function (w) {
+      return !w.status || w.status === 'por-ver' || w.status === 'viendo';
+    }).sort(function (a, b) {
+      return Number(b.status === 'viendo') - Number(a.status === 'viendo') || (b.createdAt || 0) - (a.createdAt || 0);
+    });
+    var plansDone = S.plans.filter(function (p) { return p.status === 'hecha' && inISO(p.date || tsISO(p.createdAt), r); }).length;
     var names = nm('a') + ' y ' + nm('b');
+    var yearTitle = 'Nuestro ' + r.y;
+    var slides = [{
+      type: 'cover', tone: 'rose', kicker: 'Nuestro Día', big: yearTitle, sub: names
+    }];
 
-    slides.push({ tone: 'rose', kicker: names, big: 'Nuestro ' + st.r.y, sub: 'Este año hicimos muchas cosas, pero este es un resumen de ellas.' });
-
-    if (st.events.length) {
+    if (events.length) {
       slides.push({
-        tone: 'amber', kicker: 'Nuestros días', big: String(st.events.length),
-        sub: pl(st.events.length, 'actividad', 'actividades') + ' juntos, ' + st.evDone + ' ya hechas.',
-        extra: [
-          st.topCat ? 'Lo que más hicimos: ' + (CATS[st.topCat] ? CATS[st.topCat].l : st.topCat).toLowerCase() + ' (' + st.cat[st.topCat] + ')' : '',
-          st.topMonth !== null ? 'Nuestro mes más activo: ' + MONTHS[Number(st.topMonth)] : ''
-        ]
+        type: 'activities', tone: 'amber', kicker: 'Actividades', big: String(events.length),
+        sub: pl(events.length, 'actividad en pareja', 'actividades en pareja'), events: events,
+        extra: events.slice(0, 6).map(function (e) { return e.title; })
       });
     }
-    if (st.seen.length) {
-      var kindTxt = Object.keys(st.kinds).map(function (k) { return st.kinds[k] + ' ' + (KINDS[k] || k).toLowerCase() + (st.kinds[k] === 1 ? '' : 's'); }).join(' · ');
-      slides.push({ tone: 'violet', kicker: 'Catálogo', big: String(st.seen.length), sub: pl(st.seen.length, 'título terminado', 'títulos terminados') + ' juntos.', extra: [kindTxt],
-        covers: st.seen.filter(function (w) { return w.cover; }).slice(0, 6).map(function (w) { return w.cover; }) });
+    if (seen.length) {
+      slides.push({
+        type: 'catalog', tone: 'violet', kicker: 'Catálogo', big: String(seen.length),
+        sub: pl(seen.length, 'título terminado', 'títulos terminados'), titles: seen,
+        covers: seen.filter(function (w) { return w.cover; }).slice(0, 6).map(function (w) { return w.cover; })
+      });
     }
-    if (st.rated.length) {
-      var top = st.rated[0];
-      slides.push({ tone: 'sage', kicker: 'Lo mejor calificado', big: top.w.title, sub: 'Promedio de ' + top.avg + ' / 100', small: true,
-        covers: top.w.cover ? [top.w.cover] : [],
-        extra: st.rated.slice(1, 4).map(function (x, i) { return (i + 2) + '. ' + x.w.title + ' (' + x.avg + ')'; }) });
+    if (letters.length) {
+      var byA = letters.filter(function (l) { return l.from === 'a'; }).length;
+      slides.push({ tone: 'rose', kicker: 'Cartitas', big: String(letters.length),
+        sub: pl(letters.length, 'cartita escrita', 'cartitas escritas'),
+        extra: [nm('a') + ': ' + byA + ' · ' + nm('b') + ': ' + (letters.length - byA)] });
     }
-    if (st.letters) {
-      slides.push({ tone: 'rose', kicker: 'Cartitas', big: String(st.letters), sub: pl(st.letters, 'cartita escrita', 'cartitas escritas'),
-        extra: [nm('a') + ': ' + st.lettersA + ' · ' + nm('b') + ': ' + st.lettersB] });
+    if (mem.length) {
+      slides.push({ tone: 'sky', kicker: 'Recuerdos', big: String(mem.length),
+        sub: pl(mem.length, 'recuerdo guardado', 'recuerdos guardados'),
+        covers: mem.filter(function (m) { return m.photo; }).slice(0, 6).map(function (m) { return m.photo; }) });
     }
-    if (st.mem.length) {
-      slides.push({ tone: 'sky', kicker: 'Recuerdos', big: String(st.mem.length), sub: pl(st.mem.length, 'recuerdo guardado', 'recuerdos guardados'),
-        covers: st.mem.filter(function (m) { return m.photo; }).slice(0, 6).map(function (m) { return m.photo; }) });
+    if (tasks.length || queue.length || S.todos.length) {
+      var pending = tasks.length + queue.length;
+      var progress = (S.todos.length - tasks.length) + ' de ' + S.todos.length + ' tareas completadas';
+      slides.push({
+        type: 'pending', tone: 'gold', kicker: 'Pendientes', big: pending ? pending + pl(pending, ' pendiente', ' pendientes') : 'Todo al día',
+        sub: S.todos.length ? progress : 'Pendientes del catálogo', tasks: tasks, queue: queue, taskCount: S.todos.length
+      });
     }
-    if (st.todosAll) {
-      var pct = Math.round(st.todosDone * 100 / st.todosAll);
-      var who = [];
-      if (st.todosBy.a) who.push(nm('a') + ': ' + st.todosBy.a);
-      if (st.todosBy.b) who.push(nm('b') + ': ' + st.todosBy.b);
-      if (st.todosBy.both) who.push('Juntos: ' + st.todosBy.both);
-      slides.push({ tone: 'gold', kicker: 'Pendientes', big: String(st.todosDone),
-        sub: pl(st.todosDone, 'pendiente cumplido', 'pendientes cumplidos') + ' de ' + st.todosAll + ' (' + pct + '%)',
-        extra: [who.join(' · '), st.todosAll - st.todosDone ? pl(st.todosAll - st.todosDone, 'Nos falta 1', 'Nos faltan ' + (st.todosAll - st.todosDone)) + ' para el siguiente año' : '¡Los cumplimos todos!'] });
-    }
-    if (st.plansDone) {
-      slides.push({ tone: 'amber', kicker: 'Planes', big: String(st.plansDone), sub: pl(st.plansDone, 'plan hecho', 'planes hechos') + ' juntos.' });
+    if (plansDone) {
+      slides.push({ tone: 'amber', kicker: 'Planes', big: String(plansDone), sub: pl(plansDone, 'plan hecho', 'planes hechos') + ' en pareja.' });
     }
 
-    // Resumen de todo: lo que más hicimos en la app.
-    var tally = [
-      ['Actividades', st.events.length], ['Series', st.kinds.serie || 0], ['Animes', st.kinds.anime || 0],
-      ['Películas', st.kinds.pelicula || 0], ['Videojuegos', st.kinds.juego || 0], ['Cartitas', st.letters],
-      ['Recuerdos', st.mem.length], ['Pendientes cumplidos', st.todosDone], ['Planes hechos', st.plansDone]
-    ].filter(function (x) { return x[1] > 0; }).sort(function (x, y) { return y[1] - x[1]; });
-    if (tally.length) {
-      var total = tally.reduce(function (n, x) { return n + x[1]; }, 0);
-      var watchTop = ['Series', 'Animes', 'Películas', 'Videojuegos'].map(function (k) { return tally.filter(function (x) { return x[0] === k; })[0]; })
-        .filter(Boolean).sort(function (x, y) { return y[1] - x[1]; })[0];
-      slides.push({ tone: 'sage', kicker: 'En resumen', big: tally[0][0], small: true,
-        sub: 'fue lo que más hicimos: ' + tally[0][1] + ' de ' + total + ' cosas en el año.',
-        extra: tally.slice(0, 5).map(function (x, i) { return (i + 1) + '. ' + x[0] + ' · ' + x[1]; })
-          .concat(watchTop ? ['Lo que más vimos: ' + watchTop[0].toLowerCase() + ' (' + watchTop[1] + ')'] : []) });
-    }
-    slides.push({ tone: 'rose', kicker: 'Y lo que viene', big: 'Más de nosotros', sub: 'Gracias por cada día, ' + names + ' ❤' });
+    var featured = rated.map(function (x) { return x.w; }).concat(seen);
+    var covers = Array.from(new Set(featured.map(function (w) { return w.cover; }).filter(Boolean))).slice(0, 3);
+    var top = kinds.length ? kinds.filter(function (kind) { return kind.count === kinds[0].count; }) : [];
+    var most = top.length ? top.map(function (kind) { return kind.label; }).join(' · ') : 'Sin títulos terminados';
+    var count = top.length > 1 ? top[0].count + ' por tipo' : top.length ? top[0].count + ' de ' + seen.length : '';
+    slides.push({
+      type: 'recap', tone: 'violet', kicker: 'Nuestro Día', big: yearTitle, covers: covers, rated: rated, kinds: kinds,
+      mostLabel: !top.length ? 'Catálogo' : top.some(function (kind) { return kind.label === 'Videojuegos'; })
+        ? 'Lo que más disfrutamos' : 'Lo que más vimos',
+      most: most, mostCount: count, totalTitles: seen.length, eventCount: events.length, memories: mem.length
+    });
     return slides;
   }
 
-  var wrappedEl = null;
-  function openWrapped() {
-    var slides = wrappedSlides(), idx = 0;
-    if (wrappedEl) wrappedEl.remove();
-    var bars = slides.map(function () { return h('i', {}); });
-    var stage = h('div', { class: 'wr-stage' });
-    wrappedEl = h('div', { class: 'wrapped', role: 'dialog', 'aria-label': 'Nuestro Wrapped' },
-      h('div', { class: 'wr-bars' }, bars),
-      h('button', { type: 'button', class: 'wr-close', 'aria-label': 'Cerrar', onclick: close }, '✕'),
-      stage,
-      h('button', { type: 'button', class: 'wr-nav wr-prev', 'aria-label': 'Anterior', onclick: function () { go(idx - 1); } }),
-      h('button', { type: 'button', class: 'wr-nav wr-next', 'aria-label': 'Siguiente', onclick: function () { go(idx + 1); } }),
-      h('div', { class: 'wr-actions' },
-        h('button', { type: 'button', class: 'btn', onclick: function () { shareSlides([slides[idx]], wrappedRange().y, 'share'); } }, 'Compartir'),
-        h('button', { type: 'button', class: 'btn ghost', onclick: function () { shareSlides([slides[idx]], wrappedRange().y, 'save'); } }, 'Guardar imagen'),
-        h('button', { type: 'button', class: 'btn ghost', onclick: function () { shareSlides(slides, wrappedRange().y, 'save'); } }, 'Guardar todas')
-      )
-    );
-    function close() { document.removeEventListener('keydown', key); if (wrappedEl) { wrappedEl.remove(); wrappedEl = null; } }
-    function key(e) {
-      if (e.key === 'Escape') close();
-      else if (e.key === 'ArrowRight') go(idx + 1);
-      else if (e.key === 'ArrowLeft') go(idx - 1);
+  function wrappedPoster(w) {
+    var img = w.cover && h('img', { src: w.cover, alt: '', loading: 'lazy', onerror: function () { this.remove(); } });
+    return h('div', { class: 'wr-poster', 'aria-hidden': 'true' }, icon('tv'), img);
+  }
+
+  function renderWrappedList(title, rows) {
+    return h('section', { class: 'wr-list' }, h('h3', { text: title }), h('ul', {}, rows));
+  }
+
+  function wrappedRecapFooter(sl) {
+    return sl.eventCount + pl(sl.eventCount, ' actividad', ' actividades') + ' · ' +
+      sl.memories + pl(sl.memories, ' recuerdo', ' recuerdos');
+  }
+
+  function renderWrappedSlide(sl) {
+    if (sl.type === 'recap') {
+      return [
+        h('h2', { class: 'wr-recap-title', text: sl.big }),
+        h('div', { class: 'wr-collage' }, sl.covers.map(function (cover) { return wrappedPoster({ cover: cover }); }),
+          sl.covers.length ? null : icon('heart')),
+        h('div', { class: 'wr-rankings' },
+          renderWrappedList('Mejor calificados', sl.rated.length ? sl.rated.map(function (x, i) {
+            return h('li', {}, h('span', { text: (i + 1) + ' ' + x.w.title }), h('span', { text: x.avg + '/100' }));
+          }) : h('li', { text: 'Sin calificaciones' })),
+          renderWrappedList('Títulos por tipo', sl.kinds.length ? sl.kinds.map(function (kind) {
+            return h('li', {}, h('span', { text: kind.label }), h('span', { text: kind.count }));
+          }) : h('li', { text: 'Sin títulos' }))),
+        h('div', { class: 'wr-spotlight' }, h('span', { class: 'wr-k', text: sl.mostLabel }),
+          h('strong', { text: sl.most }), h('span', { class: 'wr-spotlight-count', text: sl.mostCount })),
+        h('p', { class: 'wr-recap-meta', text: wrappedRecapFooter(sl) })
+      ];
     }
+
+    var kids = [h('p', { class: 'wr-k', text: sl.kicker })];
+    if (sl.type === 'pending') {
+      kids.push(sl.tasks.length || sl.queue.length ? h('p', { class: 'wr-pending-lead', text: 'Todavía tenemos' }) : null,
+        h('h2', { class: 'wr-pending-title', text: sl.big }));
+      if (sl.taskCount) {
+        kids.push(renderWrappedList('Tareas', sl.tasks.length ? sl.tasks.map(function (task) {
+          return h('li', { class: 'wr-task' }, h('span', { class: 'wr-task-dot', 'aria-hidden': 'true' }),
+            h('span', { text: task.title }));
+        }) : h('li', { text: 'Todas completadas' })), h('p', { class: 'wr-note', text: sl.sub }));
+      }
+      if (sl.queue.length) {
+        kids.push(renderWrappedList('Del catálogo', sl.queue.map(function (w) {
+          return h('li', { class: 'wr-queue' }, wrappedPoster(w),
+            h('div', {}, h('strong', { text: w.title }), h('small', { text: KINDS[w.kind] || '' })),
+            h('span', { class: 'wr-status' + (w.status === 'viendo' ? ' in-progress' : ''), text: w.status === 'viendo' ? 'En curso' : 'Por ver' }));
+        })));
+      }
+      return kids;
+    }
+
+    if (sl.type === 'activities' || sl.type === 'catalog') {
+      kids.push(h('h2', { class: 'wr-stat' }, h('strong', { text: sl.big }), h('span', { text: sl.sub })));
+      if (sl.type === 'activities') {
+        kids.push(renderWrappedList('Momentos del año', sl.events.map(function (event) {
+          return h('li', {}, h('strong', { text: event.title }),
+            h('small', { text: CATS[event.cat] ? CATS[event.cat].l : 'Actividad' }));
+        })));
+      } else {
+        kids.push(h('ul', { class: 'wr-catalog' }, sl.titles.map(function (w) {
+          return h('li', {}, wrappedPoster(w), h('strong', { text: w.title }), h('small', { text: KINDS[w.kind] || '' }));
+        })));
+      }
+      return kids;
+    }
+
+    kids.push(h('h2', { class: 'wr-big', text: sl.big }), h('p', { class: 'wr-sub', text: sl.sub }));
+    if (sl.covers && sl.covers.length) {
+      kids.push(h('div', { class: 'wr-covers n' + sl.covers.length }, sl.covers.map(function (src) {
+        return h('img', { src: src, alt: '', onerror: function () { this.remove(); } });
+      })));
+    }
+    (sl.extra || []).forEach(function (t) { kids.push(h('p', { class: 'wr-x', text: t })); });
+    return kids;
+  }
+
+  function closeWrapped() {
+    if (wrappedEl) {
+      wrappedEl.close();
+      wrappedEl.remove();
+      wrappedEl = null;
+    }
+  }
+
+  function openWrapped() {
+    closeWrapped();
+    var slides = wrappedSlides(), idx = 0, year = wrappedRange().y;
+    var bars = slides.map(function () { return h('i', {}); });
+    var stage = h('div', { class: 'wr-stage', tabindex: '0', 'aria-label': 'Historia actual', 'aria-live': 'polite' });
+    var prev = h('button', { type: 'button', class: 'wr-nav', 'aria-label': 'Anterior', onclick: function () { go(idx - 1); } }, '←');
+    var next = h('button', { type: 'button', class: 'wr-nav', 'aria-label': 'Siguiente', onclick: function () { go(idx + 1); } }, '→');
+    var share = h('button', { type: 'button', class: 'wr-share', onclick: function () { shareSlides([slides[idx]], year, 'share'); } }, 'Compartir');
+    var saveAll = h('button', { type: 'button', class: 'wr-secondary', onclick: function () { shareSlides(slides, year, 'save'); } }, 'Guardar todas');
+    var save = h('button', { type: 'button', class: 'wr-secondary', onclick: function () { shareSlides([slides[idx]], year, 'save'); } }, 'Guardar imagen');
+    wrappedEl = h('dialog', { class: 'wrapped', 'aria-label': 'Nuestro Wrapped',
+        oncancel: function (e) { e.preventDefault(); closeWrapped(); },
+        onkeydown: function (e) {
+          if (e.key === 'ArrowRight') { e.preventDefault(); go(idx + 1); }
+          if (e.key === 'ArrowLeft') { e.preventDefault(); go(idx - 1); }
+        } },
+      h('div', { class: 'wr-header' }, h('div', { class: 'wr-bars', 'aria-hidden': 'true' }, bars),
+        h('button', { type: 'button', class: 'wr-close', 'aria-label': 'Cerrar', onclick: closeWrapped }, '×')),
+      stage,
+      h('div', { class: 'wr-footer' }, share,
+        h('div', { class: 'wr-controls' }, prev, save, saveAll, next)));
     function go(n) {
-      if (n >= slides.length) return close();
-      if (n < 0) n = 0;
+      if (n < 0 || n >= slides.length) return;
       idx = n;
       var sl = slides[n];
-      stage.replaceChildren();
+      wrappedEl.className = 'wrapped wr-' + (sl.type || 'story');
       stage.className = 'wr-stage tone-' + sl.tone;
-      var kids = [
-        h('p', { class: 'wr-k', text: sl.kicker }),
-        h('h2', { class: 'wr-big' + (sl.small ? ' sm' : ''), text: sl.big }),
-        h('p', { class: 'wr-sub', text: sl.sub })
-      ];
-      if (sl.covers && sl.covers.length) {
-        kids.push(h('div', { class: 'wr-covers n' + Math.min(sl.covers.length, 6) },
-          sl.covers.map(function (c) { return h('img', { src: c, alt: '', loading: 'lazy' }); })));
-      }
-      (sl.extra || []).filter(Boolean).forEach(function (t) { kids.push(h('p', { class: 'wr-x', text: t })); });
-      kids.forEach(function (k) { stage.append(k); });
+      stage.replaceChildren.apply(stage, renderWrappedSlide(sl).filter(Boolean));
+      stage.scrollTop = 0;
       bars.forEach(function (b, i) { b.className = i <= n ? 'on' : ''; });
+      prev.disabled = n === 0;
+      next.disabled = n === slides.length - 1;
+      var hadNavFocus = document.activeElement === next || document.activeElement === prev;
+      share.hidden = sl.type !== 'recap';
+      saveAll.hidden = share.hidden;
+      if (hadNavFocus && document.activeElement.disabled) stage.focus();
     }
     document.body.append(wrappedEl);
-    document.addEventListener('keydown', key);
     go(0);
+    wrappedEl.showModal();
   }
+
+  function wrappedReady() {
+    return WRAPPED_COLLECTIONS.every(function (col) { return wrappedReads[col] === true; });
+  }
+
   function refreshWrapped() {
-    var btn = $('#btn-wrapped');
-    if (!btn) return;
-    var r = wrappedRange();
-    if (!r.visible) { btn.hidden = true; return; }
-    btn.hidden = false;
-    if (!r.ready) {
-      btn.classList.remove('hot');
-      btn.classList.add('locked');
-      btn.textContent = '🎁 Sorpresa cada año · ' + (r.daysLeft === 1 ? 'se abre mañana' : 'se abre en ' + r.daysLeft + ' días');
-      return;
-    }
-    btn.classList.remove('locked');
-    btn.classList.add('hot');
-    btn.textContent = '🎁 Sorpresa cada año · ver nuestro Wrapped ' + r.y + (WRAPPED_PREVIEW ? ' (vista previa)' : '');
+    var btn = $('#btn-wrapped'), r = wrappedRange();
+    btn.hidden = !S.uid || !r.visible;
+    btn.classList.toggle('locked', !r.ready);
+    btn.classList.toggle('hot', r.ready);
+    btn.textContent = r.ready ? '🎁 Ver nuestro Wrapped ' + r.y + (r.preview ? ' · Vista previa' : '')
+      : '🎁 Sorpresa cada año · ' + (r.daysLeft === 1 ? 'se abre mañana' : 'se abre en ' + r.daysLeft + ' días');
   }
+
   function setupWrapped() {
-    var btn = $('#btn-wrapped');
-    if (!btn) return;
-    btn.addEventListener('click', function () {
+    $('#btn-wrapped').addEventListener('click', function () {
       var r = wrappedRange();
-      if (!r.visible) return;
+      if (!S.uid || !r.visible) return;
       if (!r.ready) { toast('Es una sorpresa 🎁 Se abre el 2 de diciembre.'); return; }
+      if (!wrappedReady()) {
+        toast(WRAPPED_COLLECTIONS.some(function (col) { return wrappedReads[col] === false; })
+          ? 'No se pudieron cargar los datos del Wrapped.' : 'Todavía se están cargando los datos del Wrapped.');
+        return;
+      }
       openWrapped();
     });
     refreshWrapped();
@@ -1582,6 +1659,100 @@ const firebaseConfig = {
     return lines;
   }
 
+  function paintWrappedRecap(ctx, sl, images) {
+    var ink = '#22122f', light = '#fff4de', lavender = '#d7c6ff', lime = '#e7fb7d';
+    var family = "'Hanken Grotesk',system-ui,sans-serif";
+    function box(x, y, w, h, color, radius) {
+      ctx.fillStyle = color;
+      if (!radius || !ctx.roundRect) { ctx.fillRect(x, y, w, h); return; }
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, radius);
+      ctx.fill();
+    }
+    function line(value, x, y, size, color, maxWidth, align) {
+      ctx.textAlign = align || 'left';
+      ctx.fillStyle = color;
+      ctx.font = '700 ' + size + 'px ' + family;
+      var text = String(value);
+      if (ctx.measureText(text).width > maxWidth) {
+        var letters = Array.from(text);
+        while (letters.length && ctx.measureText(letters.join('') + '…').width > maxWidth) letters.pop();
+        text = letters.join('') + '…';
+      }
+      ctx.fillText(text, x, y);
+    }
+    box(0, 0, 1080, 1920, ink);
+    box(0, 0, 1080, 415, '#301b46');
+    line('RESUMEN ANUAL', 70, 94, 36, lavender, 920);
+    line(sl.big, 65, 241, 132, light, 950);
+    box(64, 309, 952, 508, '#582cc0', 44);
+    ctx.fillStyle = '#845be4';
+    for (var i = 0; i < 29; i++) {
+      for (var j = 0; j < 14; j++) {
+        ctx.beginPath();
+        ctx.arc(89 + i * 34, 343 + j * 34, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    if (!images.length) line('♡', 540, 665, 286, '#ff84b4', 820, 'center');
+    var positions = images.length === 3 ? [1, 0, 2] : images.map(function (_, i) { return i; });
+    positions.forEach(function (imgIndex, i) {
+      var im = images[imgIndex], featured = imgIndex === 0;
+      var w = featured ? 310 : 253, h = featured ? 444 : 370;
+      var x = 540 + (i - (positions.length - 1) / 2) * 275 - w / 2, y = 562 - h / 2;
+      box(x - 6, y - 6, w + 12, h + 12, ink, 20);
+      if (!im) { box(x, y, w, h, '#372353', 14); line('♡', x + w / 2, y + h * .6, 82, lavender, w, 'center'); return; }
+      ctx.save();
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(x, y, w, h, 14); else ctx.rect(x, y, w, h);
+      ctx.clip();
+      var scale = Math.max(w / im.width, h / im.height);
+      var iw = im.width * scale, ih = im.height * scale;
+      ctx.drawImage(im, x + (w - iw) / 2, y + (h - ih) / 2, iw, ih);
+      ctx.restore();
+    });
+    ctx.beginPath();
+    ctx.moveTo(66, 758);
+    ctx.bezierCurveTo(303, 620, 379, 858, 603, 732);
+    ctx.bezierCurveTo(770, 641, 865, 834, 1007, 734);
+    ctx.strokeStyle = '#ff84b4';
+    ctx.lineWidth = 12;
+    ctx.stroke();
+
+    line('Mejor calificados', 70, 920, 39, light, 450);
+    line('Títulos por tipo', 630, 920, 39, light, 380);
+    box(71, 948, 938, 2, '#71598a');
+    box(585, 891, 2, 330, '#71598a');
+    if (!sl.rated.length) line('Sin calificaciones', 70, 1008, 33, lavender, 485);
+    if (!sl.kinds.length) line('Sin títulos', 630, 1008, 33, lavender, 370);
+    sl.rated.forEach(function (entry, i) {
+      var y = 1008 + 66 * i;
+      line((i + 1) + '  ' + entry.w.title, 70, y, 35, light, 365);
+      line(entry.avg + '/100', 548, y, 28, lavender, 103, 'right');
+    });
+    sl.kinds.forEach(function (entry, i) {
+      var y = 1008 + 66 * i;
+      line(entry.label, 630, y, 35, light, 275);
+      line(entry.count, 1008, y, 35, lavender, 75, 'right');
+    });
+    box(65, 1270, 950, 341, lime, 32);
+    line(sl.mostLabel.toUpperCase(), 104, 1351, 35, ink, 850);
+    var mostSize = sl.most.length > 23 ? 54 : sl.most.length > 13 ? 78 : 135;
+    var mostLines = sl.most.split(' · ');
+    if (mostLines.length > 1) {
+      line(mostLines.slice(0, 2).join(' · '), 104, 1440, 48, ink, 857);
+      if (mostLines.length > 2) line(mostLines.slice(2).join(' · '), 104, 1512, 48, ink, 857);
+    } else {
+      line(sl.most, 102, 1483, mostSize, ink, 857);
+    }
+    if (sl.mostCount) line(sl.mostCount, 964, 1561, 39, ink, 370, 'right');
+
+    box(70, 1720, 940, 2, '#71598a');
+    line(sl.totalTitles + pl(sl.totalTitles, ' título terminado', ' títulos terminados'), 70, 1790, 36, light, 460);
+    line(wrappedRecapFooter(sl), 1010, 1790, 33, lavender, 470, 'right');
+    line('NUESTRO DÍA', 70, 1859, 31, lavender, 940);
+  }
+
   function slideToBlob(sl, year) {
     var W = 1080, H = 1920, c = document.createElement('canvas');
     c.width = W; c.height = H;
@@ -1590,6 +1761,10 @@ const firebaseConfig = {
     return ready.then(function () {
       return Promise.all((sl.covers || []).slice(0, 6).map(loadImg));
     }).then(function (imgs) {
+      if (sl.type === 'recap') {
+        paintWrappedRecap(ctx, sl, imgs);
+        return;
+      }
       imgs = imgs.filter(Boolean);
       ctx.fillStyle = '#130f17'; ctx.fillRect(0, 0, W, H);
       var g = ctx.createRadialGradient(W * 0.85, 0, 0, W * 0.85, 0, 1100);
@@ -1645,9 +1820,9 @@ const firebaseConfig = {
 
       ctx.font = '400 38px ' + sans; ctx.fillStyle = '#85747f';
       ctx.fillText('Nuestro Día · ' + nm('a') + ' y ' + nm('b') + ' · ' + year, W / 2, H - 110);
+    }).then(function () {
       return new Promise(function (resolve, reject) {
-        try { c.toBlob(function (b) { b ? resolve(b) : reject(new Error('blob')); }, 'image/png'); }
-        catch (e) { reject(e); }
+        c.toBlob(function (b) { b ? resolve(b) : reject(new Error('blob')); }, 'image/png');
       });
     });
   }
@@ -1661,14 +1836,17 @@ const firebaseConfig = {
     toast('Preparando imagen…');
     return Promise.all(list.map(function (sl) { return slideToBlob(sl, year); })).then(function (blobs) {
       var files = blobs.map(function (b, i) { return new File([b], 'nuestro-wrapped-' + year + '-' + (i + 1) + '.png', { type: 'image/png' }); });
+      function saveFiles() {
+        files.forEach(function (f, i) { setTimeout(function () { downloadBlob(f, f.name); }, i * 400); });
+        toast(mode === 'share' ? 'Se descargó la imagen para compartir.' : 'Imagen guardada.');
+      }
       if (mode === 'share' && navigator.canShare && navigator.canShare({ files: files })) {
         return navigator.share({ files: files, title: 'Nuestro Wrapped ' + year }).catch(function (e) {
           if (e && e.name === 'AbortError') return;
-          throw e;
+          saveFiles();
         });
       }
-      files.forEach(function (f, i) { setTimeout(function () { downloadBlob(f, f.name); }, i * 400); });
-      toast(mode === 'share' ? 'Tu navegador no comparte archivos; se descargó la imagen.' : 'Imagen guardada.');
+      saveFiles();
     }).catch(function () { toast('No se pudo crear la imagen.'); });
   }
   function renderAll() {
@@ -1991,6 +2169,8 @@ const firebaseConfig = {
       });
 
       onAuthStateChanged(auth, function (user) {
+        closeWrapped();
+        wrappedReads = {};
         if (user) {
           S.uid = user.uid;
           saveDevice().catch(function () {});
@@ -2006,6 +2186,7 @@ const firebaseConfig = {
           unsubs.forEach(function (fn) { fn(); });
           unsubs = [];
         }
+        refreshWrapped();
       });
     } catch (e) {
       $('#offline').hidden = false;
@@ -2018,7 +2199,8 @@ const firebaseConfig = {
 
     var cols = ['events', 'watch', 'plans', 'todos', 'memories', 'countdowns', 'polls', 'letters'];
     cols.forEach(function (col) {
-      var unsub = onSnapshot(collection(db, col), function (snap) {
+      var unsub = onSnapshot(collection(db, col), { includeMetadataChanges: true }, function (snap) {
+        if (!snap.metadata.fromCache) wrappedReads[col] = true;
         S[col] = snap.docs.map(function (d) {
           var data = d.data();
           data.id = d.id;
@@ -2027,6 +2209,7 @@ const firebaseConfig = {
         S.loaded[col] = true;
         renderAll();
       }, function () {
+        wrappedReads[col] = false;
         S.loaded[col] = true;
         renderAll();
       });
