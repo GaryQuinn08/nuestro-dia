@@ -1363,7 +1363,7 @@ const firebaseConfig = {
 
   /* ---------- Wrapped (1 de enero → 2 de diciembre) ---------- */
   var WRAPPED_PREVIEW_YEAR = 2026;
-  var WRAPPED_COLLECTIONS = ['events', 'watch', 'plans', 'todos', 'memories', 'letters'];
+  var WRAPPED_COLLECTIONS = ['events', 'watch', 'plans', 'memories', 'letters'];
   var WRAPPED_KINDS = { serie: 'Series', pelicula: 'Películas', anime: 'Anime', juego: 'Videojuegos' };
   var WRAPPED_SAFE_TITLES = new Set([
     'actividad al aire libre', 'cafe', 'cafe y libreria', 'cafe y libros', 'cafe juntos', 'caminar',
@@ -1416,8 +1416,6 @@ const firebaseConfig = {
       .filter(function (x) { return Number.isFinite(x.avg); }).sort(function (a, b) { return b.avg - a.avg; }).slice(0, 3);
     var letters = S.letters.filter(function (l) { return inISO(tsISO(l.createdAt), r); });
     var mem = S.memories.filter(function (m) { return inISO(m.date || tsISO(m.createdAt), r); });
-    var tasks = S.todos.filter(function (t) { return !t.done; })
-      .sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
     var queue = S.watch.filter(function (w) {
       return !w.status || w.status === 'por-ver' || w.status === 'viendo';
     }).sort(function (a, b) {
@@ -1455,12 +1453,11 @@ const firebaseConfig = {
         sub: pl(mem.length, 'recuerdo guardado', 'recuerdos guardados'),
         covers: mem.filter(function (m) { return m.photo; }).slice(0, 6).map(function (m) { return m.photo; }) });
     }
-    if (tasks.length || queue.length || S.todos.length) {
-      var pending = tasks.length + queue.length;
-      var progress = (S.todos.length - tasks.length) + ' de ' + S.todos.length + ' tareas completadas';
+    if (queue.length) {
       slides.push({
-        type: 'pending', tone: 'gold', kicker: 'Pendientes', big: pending ? pending + pl(pending, ' pendiente', ' pendientes') : 'Todo al día',
-        sub: S.todos.length ? progress : 'Pendientes del catálogo', tasks: tasks, queue: queue, taskCount: S.todos.length
+        type: 'pending', tone: 'gold', kicker: 'Pendientes',
+        big: queue.length + pl(queue.length, ' título pendiente', ' títulos pendientes'),
+        sub: 'Pendientes del catálogo', queue: queue
       });
     }
     if (plansDone) {
@@ -1516,21 +1513,13 @@ const firebaseConfig = {
 
     var kids = [h('p', { class: 'wr-k', text: sl.kicker })];
     if (sl.type === 'pending') {
-      kids.push(sl.tasks.length || sl.queue.length ? h('p', { class: 'wr-pending-lead', text: 'Todavía tenemos' }) : null,
-        h('h2', { class: 'wr-pending-title', text: sl.big }));
-      if (sl.taskCount) {
-        kids.push(renderWrappedList('Tareas', sl.tasks.length ? sl.tasks.map(function (task) {
-          return h('li', { class: 'wr-task' }, h('span', { class: 'wr-task-dot', 'aria-hidden': 'true' }),
-            h('span', { text: task.title }));
-        }) : h('li', { text: 'Todas completadas' })), h('p', { class: 'wr-note', text: sl.sub }));
-      }
-      if (sl.queue.length) {
-        kids.push(renderWrappedList('Del catálogo', sl.queue.map(function (w) {
+      kids.push(h('p', { class: 'wr-pending-lead', text: 'Todavía tenemos' }),
+        h('h2', { class: 'wr-pending-title', text: sl.big }),
+        renderWrappedList('Del catálogo', sl.queue.map(function (w) {
           return h('li', { class: 'wr-queue' }, wrappedPoster(w),
             h('div', {}, h('strong', { text: w.title }), h('small', { text: KINDS[w.kind] || '' })),
             h('span', { class: 'wr-status' + (w.status === 'viendo' ? ' in-progress' : ''), text: w.status === 'viendo' ? 'En curso' : 'Por ver' }));
         })));
-      }
       return kids;
     }
 
@@ -1556,6 +1545,7 @@ const firebaseConfig = {
       })));
     }
     (sl.extra || []).forEach(function (t) { kids.push(h('p', { class: 'wr-x', text: t })); });
+    if (sl.type === 'cover') kids.push(h('p', { class: 'wr-hint', text: 'Toca a la derecha para avanzar o a la izquierda para volver.' }));
     return kids;
   }
 
@@ -1570,10 +1560,27 @@ const firebaseConfig = {
   function openWrapped() {
     closeWrapped();
     var slides = wrappedSlides(), idx = 0, year = wrappedRange().y;
-    var bars = slides.map(function () { return h('i', {}); });
-    var stage = h('div', { class: 'wr-stage', tabindex: '0', 'aria-label': 'Historia actual', 'aria-live': 'polite' });
-    var prev = h('button', { type: 'button', class: 'wr-nav', 'aria-label': 'Anterior', onclick: function () { go(idx - 1); } }, '←');
-    var next = h('button', { type: 'button', class: 'wr-nav', 'aria-label': 'Siguiente', onclick: function () { go(idx + 1); } }, '→');
+    var bars = slides.map(function (sl, i) {
+      return h('button', { type: 'button', 'aria-label': 'Historia ' + (i + 1) + ': ' + sl.kicker,
+        onclick: function () { go(i); } });
+    });
+    var press = null;
+    var stage = h('div', { class: 'wr-stage', tabindex: '0', 'aria-label': 'Historia actual', 'aria-live': 'polite',
+      onpointerdown: function (e) {
+        press = e.isPrimary && e.button === 0 ? { x: e.clientX, y: e.clientY, scroll: stage.scrollTop } : null;
+      },
+      onpointercancel: function () { press = null; },
+      onclick: function (e) {
+        var start = press;
+        press = null;
+        var selection = window.getSelection();
+        if (!start || !e.detail || stage.scrollTop !== start.scroll ||
+            Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10 || (selection && !selection.isCollapsed)) return;
+        var x = e.clientX - stage.getBoundingClientRect().left;
+        if (x < 0 || x >= stage.clientWidth) return;
+        go(idx + (x < stage.clientWidth / 2 ? -1 : 1));
+      }
+    });
     var share = h('button', { type: 'button', class: 'wr-share', onclick: function () { shareSlides([slides[idx]], year, 'share'); } }, 'Compartir');
     var saveAll = h('button', { type: 'button', class: 'wr-secondary', onclick: function () { shareSlides(slides, year, 'save'); } }, 'Guardar todas');
     var save = h('button', { type: 'button', class: 'wr-secondary', onclick: function () { shareSlides([slides[idx]], year, 'save'); } }, 'Guardar imagen');
@@ -1583,11 +1590,11 @@ const firebaseConfig = {
           if (e.key === 'ArrowRight') { e.preventDefault(); go(idx + 1); }
           if (e.key === 'ArrowLeft') { e.preventDefault(); go(idx - 1); }
         } },
-      h('div', { class: 'wr-header' }, h('div', { class: 'wr-bars', 'aria-hidden': 'true' }, bars),
+      h('div', { class: 'wr-header' }, h('div', { class: 'wr-bars', role: 'group', 'aria-label': 'Historias del Wrapped' }, bars),
         h('button', { type: 'button', class: 'wr-close', 'aria-label': 'Cerrar', onclick: closeWrapped }, '×')),
       stage,
       h('div', { class: 'wr-footer' }, share,
-        h('div', { class: 'wr-controls' }, prev, save, saveAll, next)));
+        h('div', { class: 'wr-controls' }, save, saveAll)));
     function go(n) {
       if (n < 0 || n >= slides.length) return;
       idx = n;
@@ -1596,13 +1603,13 @@ const firebaseConfig = {
       stage.className = 'wr-stage tone-' + sl.tone;
       stage.replaceChildren.apply(stage, renderWrappedSlide(sl).filter(Boolean));
       stage.scrollTop = 0;
-      bars.forEach(function (b, i) { b.className = i <= n ? 'on' : ''; });
-      prev.disabled = n === 0;
-      next.disabled = n === slides.length - 1;
-      var hadNavFocus = document.activeElement === next || document.activeElement === prev;
+      bars.forEach(function (b, i) {
+        b.classList.toggle('on', i <= n);
+        if (i === n) b.setAttribute('aria-current', 'step');
+        else b.removeAttribute('aria-current');
+      });
       share.hidden = sl.type !== 'recap';
       saveAll.hidden = share.hidden;
-      if (hadNavFocus && document.activeElement.disabled) stage.focus();
     }
     document.body.append(wrappedEl);
     go(0);
@@ -2200,7 +2207,7 @@ const firebaseConfig = {
     var cols = ['events', 'watch', 'plans', 'todos', 'memories', 'countdowns', 'polls', 'letters'];
     cols.forEach(function (col) {
       var unsub = onSnapshot(collection(db, col), { includeMetadataChanges: true }, function (snap) {
-        if (!snap.metadata.fromCache) wrappedReads[col] = true;
+        if (!snap.metadata.fromCache && WRAPPED_COLLECTIONS.includes(col)) wrappedReads[col] = true;
         S[col] = snap.docs.map(function (d) {
           var data = d.data();
           data.id = d.id;
@@ -2209,7 +2216,7 @@ const firebaseConfig = {
         S.loaded[col] = true;
         renderAll();
       }, function () {
-        wrappedReads[col] = false;
+        if (WRAPPED_COLLECTIONS.includes(col)) wrappedReads[col] = false;
         S.loaded[col] = true;
         renderAll();
       });

@@ -2,7 +2,7 @@
    Red primero: si hay internet, siempre se baja la versión más nueva de la página
    (así no se queda una copia vieja). Sin internet, abre la última copia guardada.
    Firebase, fuentes y las APIs de búsqueda van directo a la red, no se guardan aquí. */
-const CACHE = 'nuestro-dia-v3';
+const CACHE = 'nuestro-dia-v4';
 const SHELL = [
   './', 'index.html', 'style.css', 'app.js', 'manifest.json',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
