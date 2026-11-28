@@ -1648,13 +1648,27 @@ const firebaseConfig = {
   var TONES = { rose: '#e09aad', amber: '#e0aa70', violet: '#b891dc', sage: '#86bc9f', sky: '#93a9dc', gold: '#d3b27f' };
 
   function loadImg(src) {
-    return new Promise(function (resolve) {
-      var im = new Image();
-      if (!/^data:/.test(src)) im.crossOrigin = 'anonymous';
-      im.onload = function () { resolve(im); };
-      im.onerror = function () { resolve(null); };
-      im.src = src;
-    });
+    function decode(url) {
+      return new Promise(function (resolve) {
+        var im = new Image();
+        im.onload = function () { resolve(im); };
+        im.onerror = function () { resolve(null); };
+        im.src = url;
+      });
+    }
+    var url;
+    try { url = new URL(src, location.href); } catch (e) { return Promise.resolve(null); }
+    if (url.protocol === 'data:' || url.origin === location.origin) return decode(url.href);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return Promise.resolve(null);
+
+    // Some poster CDNs omit Vary: Origin even when only CORS responses carry the export permission.
+    return fetch(url.href, { mode: 'cors', credentials: 'omit', cache: 'no-store' }).then(function (res) {
+      if (!res.ok) return null;
+      return res.blob().then(function (blob) {
+        var imageUrl = URL.createObjectURL(blob);
+        return decode(imageUrl).finally(function () { URL.revokeObjectURL(imageUrl); });
+      });
+    }).catch(function () { return null; });
   }
   function wrapText(ctx, text, maxW) {
     var words = String(text).split(/\s+/), lines = [], cur = '';
