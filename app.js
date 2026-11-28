@@ -1363,7 +1363,7 @@ const firebaseConfig = {
 
   /* ---------- Wrapped (1 de enero → 2 de diciembre) ---------- */
   // TEMPORAL: true = desbloqueado para ver el diseño. Volver a poner false cuando se acuerde el diseño.
-  var WRAPPED_PREVIEW = true;
+  var WRAPPED_PREVIEW = false;
   function wrappedRange() {
     // 28 nov: aparece bloqueado · 2 dic: se abre · 31 dic: último día · después se oculta hasta el siguiente 28 nov.
     var t = todayISO(), y = new Date().getFullYear();
