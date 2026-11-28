@@ -1462,7 +1462,6 @@ const firebaseConfig = {
 
 
   /* ---------- Wrapped (1 de enero → 2 de diciembre) ---------- */
-  var WRAPPED_PREVIEW_YEAR = 2026;
   var WRAPPED_COLLECTIONS = ['events', 'watch', 'plans', 'memories', 'letters'];
   var WRAPPED_KINDS = { serie: 'Series', pelicula: 'Películas', anime: 'Anime', juego: 'Videojuegos' };
   var WRAPPED_SAFE_TITLES = new Set([
@@ -1481,11 +1480,10 @@ const firebaseConfig = {
   function wrappedRange() {
     var t = todayISO(), y = new Date().getFullYear();
     var unlock = y + '-12-02';
-    var preview = y === WRAPPED_PREVIEW_YEAR && t < unlock;
     return {
-      y: y, from: y + '-01-01', to: unlock, preview: preview,
-      visible: preview || (t >= y + '-11-28' && t <= y + '-12-31'),
-      ready: preview || t >= unlock,
+      y: y, from: y + '-01-01', to: unlock,
+      visible: t >= y + '-11-28' && t <= y + '-12-31',
+      ready: t >= unlock,
       daysLeft: Math.max(0, dayDiff(t, unlock))
     };
   }
@@ -1725,7 +1723,7 @@ const firebaseConfig = {
     btn.hidden = !S.uid || !r.visible;
     btn.classList.toggle('locked', !r.ready);
     btn.classList.toggle('hot', r.ready);
-    btn.textContent = r.ready ? '🎁 Ver nuestro Wrapped ' + r.y + (r.preview ? ' · Vista previa' : '')
+    btn.textContent = r.ready ? '🎁 Ver nuestro Wrapped ' + r.y
       : '🎁 Sorpresa cada año · ' + (r.daysLeft === 1 ? 'se abre mañana' : 'se abre en ' + r.daysLeft + ' días');
   }
 
