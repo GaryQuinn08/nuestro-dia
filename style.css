@@ -441,3 +441,5 @@ body:has(.wrapped:modal){overflow:hidden}
 .cr-import summary,.cr-episodes summary{cursor:pointer}
 .cr-import p,.cr-episodes p{margin:6px 0;overflow-wrap:anywhere}
 .cr-episodes{margin:7px 0;color:var(--ink-2);font-size:.78rem}
+.cr-import textarea{width:100%;resize:vertical}
+.cr-import a{color:var(--rose)}
