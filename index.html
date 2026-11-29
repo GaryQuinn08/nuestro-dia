@@ -23,7 +23,19 @@
       <h1>Nuestro Día</h1>
       <p class="today" id="today"></p>
     </div>
-    <button type="button" class="icon-btn" id="btn-names" aria-label="Cambiar los nombres" aria-expanded="false" hidden><span id="ic-pencil"></span></button>
+    <div class="top-actions">
+      <div id="activity" class="activity">
+        <button type="button" class="icon-btn activity-toggle" id="btn-activity" aria-label="Avisos" aria-expanded="false" aria-controls="activity-panel" hidden><span id="activity-count" class="activity-count" aria-hidden="true" hidden></span></button>
+        <section id="activity-panel" class="activity-panel" aria-labelledby="activity-title" hidden>
+          <h2 id="activity-title">Avisos</h2>
+          <p id="activity-status" class="activity-help" role="status"></p>
+          <ul id="activity-list" class="activity-list"></ul>
+          <p id="activity-device-help" class="activity-help"></p>
+          <button type="button" class="btn ghost" id="btn-activity-device" hidden>Activar avisos del dispositivo</button>
+        </section>
+      </div>
+      <button type="button" class="icon-btn" id="btn-names" aria-label="Cambiar los nombres" aria-expanded="false" hidden><span id="ic-pencil"></span></button>
+    </div>
   </header>
   <a class="solo-back" href="./">← Nuestro Día completo</a>
   <div class="ribbon" id="ribbon" hidden></div>

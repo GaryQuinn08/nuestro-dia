@@ -22,7 +22,20 @@ h1,h2,h3,p{margin:0}
 button{font:inherit;color:inherit}
 :focus-visible{outline:2px solid var(--rose);outline-offset:2px}
 
-.top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.top{position:relative;display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.top-actions{display:flex;align-items:flex-start;gap:8px}
+.activity-toggle{position:relative}
+.activity-count{position:absolute;top:-6px;right:-6px;min-width:17px;min-height:17px;padding:0 4px;border-radius:99px;background:var(--rose);color:var(--rose-ink);font-size:.68rem;font-weight:700}
+.activity-panel{position:absolute;top:40px;right:0;z-index:16;width:min(340px,calc(100vw - 32px));padding:14px;border:1px solid var(--line-2);border-radius:var(--r);background:var(--surface);box-shadow:0 10px 36px #0008}
+.activity-panel h2{margin-bottom:6px}
+.activity-list{list-style:none;margin:0;padding:0;max-height:min(45vh,310px);overflow:auto}
+.activity-list li+li{border-top:1px solid var(--line)}
+.activity-list button{text-align:left;width:100%;border:0;border-radius:8px;padding:8px 4px;color:var(--ink);background:none;cursor:pointer}
+.activity-list button:hover{background:var(--bg-2)}
+.activity-list time{display:block;color:var(--ink-2);font-size:.78rem}
+.activity-help{margin:5px 0;color:var(--ink-2);font-size:.82rem}
+.activity-help:empty{display:none}
+.activity-panel .btn{margin-top:4px}
 h1{font:400 clamp(2.2rem,8vw,3.2rem)/1.02 var(--display);letter-spacing:-.01em}
 .today{margin-top:.4rem;font:italic 400 1.2rem/1.2 var(--display);color:var(--ink-2)}
 .ribbon{display:inline-flex;flex-wrap:wrap;gap:.35rem;align-items:center;margin-top:16px;padding:.42rem .9rem;border:1px solid var(--line-2);border-radius:999px;color:var(--ink-2);font-size:.86rem;max-width:100%}

@@ -1,6 +1,6 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signOut } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
-import { getFirestore, collection, doc, addDoc, setDoc, updateDoc, deleteDoc, onSnapshot } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import { getFirestore, collection, doc, setDoc, writeBatch, serverTimestamp, query, orderBy, limit, onSnapshot } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
 const firebaseConfig = {
   apiKey: 'AIzaSyAZQFSKasHuCwg1I--hrvfT75nQJvdAyxU',
@@ -27,6 +27,7 @@ const firebaseConfig = {
   var reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   var ICONS = {
+    bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/>',
     calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>',
     tv: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>',
     pin: '<path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/>',
@@ -122,7 +123,186 @@ const firebaseConfig = {
       return false;
     });
   }
-  function add(col, data) { data.createdAt = Date.now(); data.by = S.me; return addDoc(collection(db, col), data); }
+  function add(col, data) {
+    data.createdAt = Date.now();
+    data.by = S.me;
+    var ref = doc(collection(db, col));
+    var batch = writeBatch(db);
+    batch.set(ref, data);
+    stageActivity(batch, col, 'created');
+    return batch.commit().then(function () { return ref; });
+  }
+
+  var ACTIVITY_COLLECTION = 'activity';
+  var ACTIVITY_LIMIT = 50;
+  var ACTIVITY_SECTIONS = {
+    events: { item: 'una actividad', tab: 'hoy' },
+    watch: { item: 'un título del catálogo', tab: 'ver' },
+    plans: { item: 'un plan', tab: 'planes' },
+    todos: { item: 'un pendiente', tab: 'pendientes' },
+    memories: { item: 'un recuerdo', tab: 'nosotros', sub: 'recuerdos' },
+    countdowns: { item: 'una cuenta regresiva', tab: 'nosotros', sub: 'cuenta' },
+    polls: { item: 'una votación', tab: 'nosotros', sub: 'votos' },
+    letters: { item: 'una cartita', tab: 'nosotros', sub: 'cartas' }
+  };
+  var ACTIVITY_VERBS = { created: 'agregó', updated: 'actualizó', deleted: 'eliminó', completed: 'completó', reopened: 'reabrió' };
+  var activityItems = [], activityRead = new Set(), activityReady = false, activityError = false;
+  var activityDate = new Intl.DateTimeFormat('es-MX', { dateStyle: 'medium', timeStyle: 'short' });
+
+  function stageActivity(batch, col, action) {
+    if (!S.uid || !Object.hasOwn(ACTIVITY_SECTIONS, col)) return;
+    batch.set(doc(collection(db, ACTIVITY_COLLECTION)), {
+      actorUid: S.uid, section: col, action: action, at: serverTimestamp()
+    });
+  }
+
+  function activityUpdateAction(col, data) {
+    var changed = Object.keys(data);
+    if (!changed.length || (col === 'watch' && changed.every(function (key) { return key === 'sagaPos'; })) ||
+        (col === 'letters' && changed.every(function (key) { return key === 'pinned'; }))) return '';
+    if (col === 'todos' && typeof data.done === 'boolean') return data.done ? 'completed' : 'reopened';
+    if ((col === 'watch' && data.status === 'terminado') || (col === 'plans' && data.status === 'hecha') ||
+        (col === 'events' && data.done === true)) return 'completed';
+    return 'updated';
+  }
+
+  function activityText(item) {
+    return 'Tu pareja ' + ACTIVITY_VERBS[item.action] + ' ' + ACTIVITY_SECTIONS[item.section].item + '.';
+  }
+
+  function readActivityIds(uid) {
+    try {
+      var ids = JSON.parse(localStorage.getItem('nd-activity-read:' + uid) || '[]');
+      return new Set(Array.isArray(ids) ? ids : []);
+    } catch (e) { return new Set(); }
+  }
+
+  function markActivityRead() {
+    if (!S.uid || activityItems.every(function (item) { return activityRead.has(item.id); })) return;
+    var reads = new Set(activityRead);
+    activityItems.forEach(function (item) { reads.add(item.id); });
+    activityRead = new Set(Array.from(reads).slice(-ACTIVITY_LIMIT * 2));
+    try { localStorage.setItem('nd-activity-read:' + S.uid, JSON.stringify(Array.from(activityRead))); } catch (e) {}
+  }
+
+  function renderActivity() {
+    var btn = $('#btn-activity'), badge = $('#activity-count');
+    var count = activityItems.filter(function (item) { return !activityRead.has(item.id); }).length;
+    btn.hidden = !S.uid;
+    btn.setAttribute('aria-label', count ? 'Avisos: ' + count + ' sin leer' : 'Avisos');
+    badge.textContent = String(count);
+    badge.hidden = !count;
+
+    var rows = activityItems.map(function (item) {
+      var route = ACTIVITY_SECTIONS[item.section];
+      var date = item.at?.toDate?.();
+      return h('li', {}, h('button', { type: 'button', onclick: function () {
+        setActivityOpen(false);
+        goTo(route.tab, route.sub);
+      } }, h('span', { text: activityText(item) }),
+        date ? h('time', { datetime: date.toISOString(), text: activityDate.format(date) }) : null));
+    });
+    $('#activity-list').replaceChildren(...rows);
+    $('#activity-status').textContent = activityError ? 'No se pudieron cargar los avisos.'
+      : !activityReady ? 'Cargando avisos…' : rows.length ? '' : 'Aún no hay avisos.';
+    renderDeviceNotifications();
+  }
+
+  function renderDeviceNotifications() {
+    var btn = $('#btn-activity-device'), help = $('#activity-device-help');
+    var supported = 'Notification' in window && 'serviceWorker' in navigator;
+    var permission = supported ? Notification.permission : 'unsupported';
+    btn.hidden = permission !== 'default';
+    help.textContent = permission === 'granted' ? 'Avisos del dispositivo activos mientras Nuestro Día esté abierto.'
+      : permission === 'denied' ? 'El navegador bloquea los avisos del dispositivo.'
+      : 'Los avisos se guardan aquí aunque tengas la app cerrada.';
+  }
+
+  function setActivityOpen(open) {
+    var panel = $('#activity-panel');
+    panel.hidden = !open;
+    $('#btn-activity').setAttribute('aria-expanded', String(open));
+    if (open) markActivityRead();
+    renderActivity();
+  }
+
+  function deliverActivity(items) {
+    if (!items.length) return;
+    var first = items[0], route = ACTIVITY_SECTIONS[first.section];
+    var message = items.length === 1 ? activityText(first) : 'Tienes ' + items.length + ' avisos nuevos en Nuestro Día.';
+    if (!document.hidden) { toast(message); return; }
+    if (!('Notification' in window) || Notification.permission !== 'granted' || !('serviceWorker' in navigator)) return;
+    var uid = S.uid;
+    navigator.serviceWorker.getRegistration().then(function (registration) {
+      if (!registration || S.uid !== uid) return;
+      return registration.showNotification('Nuestro Día', {
+        body: message, icon: 'icons/icon-192.png', badge: 'icons/badge-96.png',
+        tag: 'actividad-' + first.id, data: { tab: route.tab, sub: route.sub || '' }
+      });
+    }).catch(function () {});
+  }
+
+  function loadActivity(uid) {
+    var activity = collection(db, ACTIVITY_COLLECTION);
+    return onSnapshot(query(activity, orderBy('at', 'desc'), limit(ACTIVITY_LIMIT)),
+      { includeMetadataChanges: true }, function (snapshot) {
+        if (S.uid !== uid) return;
+        var prior = new Set(activityItems.map(function (item) { return item.id; }));
+        var rows = snapshot.docs.filter(function (doc) { return !doc.metadata.hasPendingWrites; }).map(function (doc) {
+          return { ...doc.data(), id: doc.id };
+        }).filter(function (item) {
+          return item.actorUid && item.actorUid !== uid && Object.hasOwn(ACTIVITY_SECTIONS, item.section) &&
+            Object.hasOwn(ACTIVITY_VERBS, item.action);
+        });
+        if (snapshot.metadata.fromCache) {
+          if (!activityReady) { activityItems = rows; renderActivity(); }
+          return;
+        }
+        activityItems = rows;
+        var open = !$('#activity-panel').hidden;
+        if (activityReady && !open) deliverActivity(rows.filter(function (item) {
+          return !prior.has(item.id) && !activityRead.has(item.id);
+        }));
+        activityReady = true;
+        activityError = false;
+        if (open) markActivityRead();
+        renderActivity();
+      }, function () {
+        if (S.uid !== uid) return;
+        activityError = true;
+        renderActivity();
+      });
+  }
+
+  function resetActivity(uid) {
+    activityItems = [];
+    activityRead = uid ? readActivityIds(uid) : new Set();
+    activityReady = false;
+    activityError = false;
+    setActivityOpen(false);
+  }
+
+  function setupActivity() {
+    var btn = $('#btn-activity'), panel = $('#activity-panel'), root = $('#activity');
+    btn.prepend(icon('bell'));
+    btn.addEventListener('click', function () { setActivityOpen(panel.hidden); });
+    document.addEventListener('click', function (e) {
+      if (!panel.hidden && !root.contains(e.target)) setActivityOpen(false);
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !panel.hidden) { setActivityOpen(false); btn.focus(); }
+    });
+    window.addEventListener('storage', function (e) {
+      if (S.uid && e.key === 'nd-activity-read:' + S.uid) {
+        activityRead = readActivityIds(S.uid);
+        renderActivity();
+      }
+    });
+    $('#btn-activity-device').addEventListener('click', function () {
+      Notification.requestPermission().then(renderDeviceNotifications).catch(function () {});
+    });
+  }
+
 
   /* ---------- Notificaciones (Firebase Cloud Messaging) ---------- */
   // Clave pública Web Push (Firebase → Configuración → Cloud Messaging → Certificados push web).
@@ -210,8 +390,25 @@ const firebaseConfig = {
     }
   }
 
-  function upd(col, id, data) { var p = col + '/' + id; return seq(p, function () { return updateDoc(doc(db, p), data); }); }
-  function del(col, id) { var p = col + '/' + id; return seq(p, function () { return deleteDoc(doc(db, p)); }); }
+  function upd(col, id, data) {
+    var p = col + '/' + id;
+    return seq(p, function () {
+      var batch = writeBatch(db);
+      batch.update(doc(db, p), data);
+      var action = activityUpdateAction(col, data);
+      if (action) stageActivity(batch, col, action);
+      return batch.commit();
+    });
+  }
+  function del(col, id) {
+    var p = col + '/' + id;
+    return seq(p, function () {
+      var batch = writeBatch(db);
+      batch.delete(doc(db, p));
+      stageActivity(batch, col, 'deleted');
+      return batch.commit();
+    });
+  }
 
   function compressImage(file) {
     return new Promise(function (resolve, reject) {
@@ -2169,6 +2366,7 @@ const firebaseConfig = {
     setupSoloView();
     setupInstall();
     setupNotifications();
+    setupActivity();
     setupDeepLink();
     setupWrapped();
 
@@ -2190,15 +2388,15 @@ const firebaseConfig = {
       onAuthStateChanged(auth, function (user) {
         closeWrapped();
         wrappedReads = {};
+        S.uid = user ? user.uid : null;
+        resetActivity(S.uid);
         if (user) {
-          S.uid = user.uid;
           saveDevice().catch(function () {});
           $('#login').hidden = true;
           $('#shell').hidden = false;
           $('#btn-names').hidden = false;
           loadData();
         } else {
-          S.uid = null;
           $('#login').hidden = false;
           $('#shell').hidden = true;
           $('#btn-names').hidden = true;
@@ -2245,6 +2443,6 @@ const firebaseConfig = {
         renderAll();
       }
     }, function () {});
-    unsubs.push(unsubSettings);
+    unsubs.push(unsubSettings, loadActivity(S.uid));
   }
 })();
