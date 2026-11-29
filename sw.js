@@ -2,7 +2,7 @@
    Red primero: si hay internet, siempre se baja la versión más nueva de la página
    (así no se queda una copia vieja). Sin internet, abre la última copia guardada.
    Firebase, fuentes y las APIs de búsqueda van directo a la red, no se guardan aquí. */
-const CACHE = 'nuestro-dia-v10';
+const CACHE = 'nuestro-dia-v11';
 const SHELL = [
   './', 'index.html', 'style.css', 'app.js', 'manifest.json',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
@@ -67,7 +67,7 @@ self.addEventListener('notificationclick', function (e) {
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
     for (var i = 0; i < list.length; i++) {
       var c = list[i];
-      if ('focus' in c) {
+      if (c.url.startsWith(self.registration.scope) && 'focus' in c) {
         c.postMessage({ type: 'nd-goto', tab: d.tab, sub: d.sub });
         return c.focus();
       }

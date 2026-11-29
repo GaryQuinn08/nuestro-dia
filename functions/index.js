@@ -1,43 +1,51 @@
-const { setGlobalOptions } = require('firebase-functions/v2');
 const { onDocumentCreated } = require('firebase-functions/v2/firestore');
-const admin = require('firebase-admin');
-const { build } = require('./messages');
+const { logger } = require('firebase-functions');
+const { initializeApp } = require('firebase-admin/app');
+const { getFirestore } = require('firebase-admin/firestore');
+const { getMessaging } = require('firebase-admin/messaging');
+const { buildActivityNotice } = require('./messages');
 
-// Debe ser la misma región que tu Firestore (ver Firebase → Firestore → Datos → ubicación).
-setGlobalOptions({ region: process.env.FN_REGION || 'us-central1', maxInstances: 3 });
+initializeApp();
 
-admin.initializeApp();
-const db = admin.firestore();
+exports.activityPush = onDocumentCreated({
+  document: 'activity/{id}',
+  region: process.env.FN_REGION || 'us-central1',
+  maxInstances: 3,
+}, async (event) => {
+  const item = event.data?.data();
+  const message = buildActivityNotice(item, event.params.id);
+  if (!message) return;
 
-const COLS = ['letters', 'todos', 'countdowns', 'watch', 'events', 'plans'];
+  const db = getFirestore();
+  const config = await db.doc('settings/webPush').get();
+  if (config.data()?.enabled !== true) return;
+  const devices = await db.collection('settings').where('webPush', '==', true).get();
+  const targets = [...new Map(devices.docs.flatMap((doc) => {
+    const device = doc.data();
+    return device.kind === 'device' && device.uid && device.uid !== item.actorUid && typeof device.token === 'string'
+      ? [[device.token, doc]] : [];
+  })).entries()];
 
-async function notify(col, snap) {
-  const d = snap.data() || {};
-  const cfg = (await db.doc('settings/config').get()).data() || {};
-  const names = { a: cfg.nameA || 'Gary', b: cfg.nameB || 'Yumi' };
-  const msg = build(col, d, names);
-  if (!msg) return;
-
-  const devs = await db.collection('settings').where('kind', '==', 'device').get();
-  // Se avisa a los celulares de la OTRA persona (los sin dueño conocido también).
-  const targets = devs.docs.filter((x) => x.data().token && x.data().me !== d.by);
-  if (!targets.length) return;
-
-  const res = await admin.messaging().sendEachForMulticast({
-    tokens: targets.map((x) => x.data().token),
-    data: { title: msg.title, body: msg.body, tab: msg.tab, sub: msg.sub, tag: col },
-    webpush: { headers: { Urgency: 'high', TTL: '86400' } }
-  });
-
-  // Borra celulares que ya no existen.
-  const dead = [];
-  res.responses.forEach((r, i) => {
-    const c = r.error && r.error.code;
-    if (c === 'messaging/registration-token-not-registered' || c === 'messaging/invalid-registration-token') dead.push(targets[i].ref.delete());
-  });
-  await Promise.all(dead);
-}
-
-for (const col of COLS) {
-  exports['aviso_' + col] = onDocumentCreated(col + '/{id}', (event) => notify(col, event.data));
-}
+  for (let offset = 0; offset < targets.length; offset += 500) {
+    const chunk = targets.slice(offset, offset + 500);
+    const response = await getMessaging().sendEachForMulticast({
+      tokens: chunk.map(([token]) => token),
+      data: message,
+      webpush: { headers: { Urgency: 'high', TTL: '3600' } },
+    });
+    const cleanups = response.responses.flatMap((result, i) => {
+      if (result.success) return [];
+      const code = result.error?.code;
+      const [token, doc] = chunk[i];
+      if (code === 'messaging/registration-token-not-registered' || code === 'messaging/invalid-registration-token') {
+        return [db.runTransaction(async (transaction) => {
+          const current = await transaction.get(doc.ref);
+          if (current.data()?.token === token && current.updateTime?.isEqual(doc.updateTime)) transaction.delete(doc.ref);
+        })];
+      }
+      logger.warn('No se pudo entregar el aviso', { activityId: event.params.id, code });
+      return [];
+    });
+    await Promise.all(cleanups);
+  }
+});

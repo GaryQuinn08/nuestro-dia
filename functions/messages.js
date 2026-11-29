@@ -1,29 +1,27 @@
-// Arma el texto del aviso según lo que se agregó. Sin dependencias (fácil de probar).
-const KINDS = { serie: 'Serie', anime: 'Anime', pelicula: 'Película', juego: 'Videojuego' };
+const sections = {
+  events: { item: 'una actividad', tab: 'hoy' },
+  watch: { item: 'un título del catálogo', tab: 'ver' },
+  plans: { item: 'un plan', tab: 'planes' },
+  todos: { item: 'un pendiente', tab: 'pendientes' },
+  memories: { item: 'un recuerdo', tab: 'nosotros', sub: 'recuerdos' },
+  countdowns: { item: 'una cuenta regresiva', tab: 'nosotros', sub: 'cuenta' },
+  polls: { item: 'una votación', tab: 'nosotros', sub: 'votos' },
+  letters: { item: 'una cartita', tab: 'nosotros', sub: 'cartas' },
+};
 
-function cut(t, n) {
-  t = String(t || '').replace(/\s+/g, ' ').trim();
-  return t.length > n ? t.slice(0, n - 1) + '…' : t;
+const verbs = { created: 'agregó', updated: 'actualizó', deleted: 'eliminó', completed: 'completó', reopened: 'reabrió' };
+
+function buildActivityNotice(item, id) {
+  if (!item || typeof item.actorUid !== 'string' || !item.actorUid || typeof id !== 'string' || !id ||
+      !Object.hasOwn(sections, item.section) || !Object.hasOwn(verbs, item.action)) return null;
+  const section = sections[item.section];
+  return {
+    title: 'Nuestro Día',
+    body: `Tu pareja ${verbs[item.action]} ${section.item}.`,
+    tab: section.tab,
+    sub: section.sub || '',
+    tag: `actividad-${id}`,
+  };
 }
 
-function build(col, d, names) {
-  const who = d.by === 'b' ? names.b : names.a;
-  switch (col) {
-    case 'letters':
-      return { title: '💌 Cartita de ' + who, body: cut(d.body, 120), tab: 'nosotros', sub: 'cartas' };
-    case 'todos':
-      return { title: '✅ Nuevo pendiente', body: who + ': ' + cut(d.title, 100), tab: 'pendientes', sub: '' };
-    case 'countdowns':
-      return { title: '⏳ Nueva fecha especial', body: who + ' agregó: ' + cut(d.title, 80) + (d.date ? ' (' + d.date + ')' : ''), tab: 'nosotros', sub: 'cuenta' };
-    case 'watch':
-      return { title: '🎬 Nuevo en el catálogo', body: who + ' agregó ' + (KINDS[d.kind] ? KINDS[d.kind].toLowerCase() + ': ' : '') + cut(d.title, 80), tab: 'ver', sub: '' };
-    case 'events':
-      return { title: '📅 Nuevo evento', body: who + ': ' + cut(d.title, 80) + (d.date ? ' (' + d.date + (d.time ? ' ' + d.time : '') + ')' : ''), tab: 'hoy', sub: '' };
-    case 'plans':
-      return { title: '📍 Nuevo plan', body: who + ': ' + cut(d.title, 80), tab: 'planes', sub: '' };
-    default:
-      return null;
-  }
-}
-
-module.exports = { build, cut };
+module.exports = { buildActivityNotice };

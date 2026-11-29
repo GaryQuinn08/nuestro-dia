@@ -6,6 +6,7 @@ const firebaseConfig = {
   apiKey: 'AIzaSyAZQFSKasHuCwg1I--hrvfT75nQJvdAyxU',
   authDomain: 'citas-e16ea.firebaseapp.com',
   projectId: 'citas-e16ea',
+  messagingSenderId: '922843428138',
   appId: '1:922843428138:web:1d0df86ffa79eb414a5a53'
 };
 
@@ -210,11 +211,19 @@ const firebaseConfig = {
 
   function renderDeviceNotifications() {
     var btn = $('#btn-activity-device'), help = $('#activity-device-help');
-    var supported = 'Notification' in window && 'serviceWorker' in navigator;
-    var permission = supported ? Notification.permission : 'unsupported';
-    btn.hidden = permission !== 'default';
-    help.textContent = permission === 'granted' ? 'Avisos del dispositivo activos mientras Nuestro Día esté abierto.'
+    var permission = 'Notification' in window && 'serviceWorker' in navigator ? Notification.permission : 'unsupported';
+    var active = !!S.uid && pushDevice?.uid === S.uid;
+    var standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+    var ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+    btn.disabled = pushBusy;
+    btn.hidden = pushConfig ? !pushSupported() || permission === 'denied' : permission !== 'default';
+    btn.textContent = pushConfig && active ? 'Desactivar avisos del teléfono' : 'Activar avisos del dispositivo';
+    help.textContent = pushBusy ? 'Actualizando avisos del dispositivo…'
+      : pushConfig && ios && !standalone ? 'En iPhone, abre Nuestro Día desde la pantalla de inicio para activar los avisos.'
+      : pushConfig && active && permission === 'granted' ? 'Avisos en la barra del teléfono activados.'
       : permission === 'denied' ? 'El navegador bloquea los avisos del dispositivo.'
+      : pushConfig && pushSupported() ? 'Actívalos para recibir avisos aunque cierres Nuestro Día.'
+      : permission === 'granted' ? 'Avisos del dispositivo activos mientras Nuestro Día esté abierto.'
       : 'Los avisos se guardan aquí aunque tengas la app cerrada.';
   }
 
@@ -231,6 +240,7 @@ const firebaseConfig = {
     var first = items[0], route = ACTIVITY_SECTIONS[first.section];
     var message = items.length === 1 ? activityText(first) : 'Tienes ' + items.length + ' avisos nuevos en Nuestro Día.';
     if (!document.hidden) { toast(message); return; }
+    if (pushConfig && pushDevice?.uid === S.uid) return;
     if (!('Notification' in window) || Notification.permission !== 'granted' || !('serviceWorker' in navigator)) return;
     var uid = S.uid;
     navigator.serviceWorker.getRegistration().then(function (registration) {
@@ -298,80 +308,85 @@ const firebaseConfig = {
         renderActivity();
       }
     });
-    $('#btn-activity-device').addEventListener('click', function () {
-      Notification.requestPermission().then(renderDeviceNotifications).catch(function () {});
-    });
+    $('#btn-activity-device').addEventListener('click', changeDeviceNotifications);
   }
 
 
-  /* ---------- Notificaciones (Firebase Cloud Messaging) ---------- */
-  // Clave pública Web Push (Firebase → Configuración → Cloud Messaging → Certificados push web).
-  // Mientras esté vacía, la sección de avisos no aparece.
-  var VAPID_KEY = '';
   var FIREBASE_SDK = 'https://www.gstatic.com/firebasejs/10.12.2/';
+  var pushConfig = null;
+  var pushDevice = null;
+  var pushBusy = false;
 
   function pushSupported() {
-    return !!VAPID_KEY && 'Notification' in window && 'serviceWorker' in navigator && 'PushManager' in window;
+    return 'Notification' in window && 'serviceWorker' in navigator && 'PushManager' in window;
   }
-  function saveDevice(token) {
-    token = token || localStorage.getItem('nd-push-token');
-    if (!db || !token || !S.uid) return Promise.resolve();
-    return setDoc(doc(db, 'settings', 'device-' + token), {
-      kind: 'device', token: token, me: S.me, uid: S.uid, updatedAt: Date.now()
-    }, { merge: true });
+
+  function pushOptInKey(uid) { return 'nd-web-push:' + uid; }
+
+  function getPushToken(uid) {
+    try { return localStorage.getItem(pushOptInKey(uid)); } catch (e) { return null; }
   }
-  function enablePush() {
-    return Notification.requestPermission().then(function (perm) {
-      if (perm !== 'granted') throw new Error('denied');
-      return Promise.all([import(FIREBASE_SDK + 'firebase-messaging.js'), navigator.serviceWorker.ready]);
-    }).then(function (r) {
-      var m = r[0];
-      return m.getToken(m.getMessaging(), { vapidKey: VAPID_KEY, serviceWorkerRegistration: r[1] });
-    }).then(function (token) {
-      if (!token) throw new Error('notoken');
-      try { localStorage.setItem('nd-push-token', token); } catch (e) {}
-      return saveDevice(token);
+
+  function savePushToken(uid, token) {
+    try {
+      if (token) localStorage.setItem(pushOptInKey(uid), token);
+      else localStorage.removeItem(pushOptInKey(uid));
+    } catch (e) {}
+  }
+
+  async function registerWebPush(uid) {
+    if (!uid || uid !== S.uid || !pushConfig || !pushSupported() || Notification.permission !== 'granted') return;
+    var key = pushConfig;
+    var registration = await navigator.serviceWorker.getRegistration();
+    if (!registration) throw new Error('Aún no se registró el servicio de avisos.');
+    var sdk = await import(FIREBASE_SDK + 'firebase-messaging.js');
+    var messaging = sdk.getMessaging();
+    var token = await sdk.getToken(messaging, { vapidKey: key, serviceWorkerRegistration: registration });
+    if (!token) throw new Error('El dispositivo no devolvió un registro.');
+    if (uid !== S.uid) return;
+    var previous = getPushToken(uid);
+    var batch = writeBatch(db);
+    batch.set(doc(db, 'settings', 'device-' + token), {
+      kind: 'device', uid: uid, token: token, webPush: true, updatedAt: serverTimestamp()
     });
+    if (previous && previous !== token) batch.delete(doc(db, 'settings', 'device-' + previous));
+    await batch.commit();
+    if (uid === S.uid) {
+      savePushToken(uid, token);
+      pushDevice = { uid: uid, token: token };
+    }
   }
-  function setupNotifications() {
-    var box = $('#notif-box');
-    if (!box) return;
-    var txt = $('#notif-txt'), btn = $('#btn-notif');
-    if (!VAPID_KEY) { box.hidden = true; return; }
-    var ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
-    var standalone = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
-    box.hidden = false;
-    if (ios && !standalone) {
-      txt.textContent = 'En iPhone los avisos solo funcionan con la app instalada: Safari → Compartir → Agregar a pantalla de inicio, y actívalos desde ahí.';
-      btn.hidden = true;
-      return;
-    }
-    if (!pushSupported()) {
-      txt.textContent = 'Este navegador no permite avisos.';
-      btn.hidden = true;
-      return;
-    }
-    function paint() {
-      var on = Notification.permission === 'granted' && !!localStorage.getItem('nd-push-token');
-      if (Notification.permission === 'denied') {
-        txt.textContent = 'Los avisos están bloqueados. Actívalos en los ajustes del navegador o de la app.';
-        btn.hidden = true;
-      } else if (on) {
-        txt.textContent = 'Avisos activados en este celular ✓ (te llegan los cambios que haga la otra persona).';
-        btn.hidden = true;
+
+  async function stopWebPush(uid) {
+    var token = pushDevice?.uid === uid ? pushDevice.token : getPushToken(uid);
+    if (!token) return;
+    var batch = writeBatch(db);
+    batch.delete(doc(db, 'settings', 'device-' + token));
+    await batch.commit();
+    savePushToken(uid, null);
+    if (pushDevice?.uid === uid) pushDevice = null;
+  }
+
+  async function changeDeviceNotifications() {
+    if (pushBusy) return;
+    var uid = S.uid;
+    pushBusy = true;
+    renderDeviceNotifications();
+    try {
+      if (pushConfig && pushDevice?.uid === uid) {
+        await stopWebPush(uid);
       } else {
-        txt.textContent = 'Recibe un aviso cuando la otra persona agregue una cartita, pendiente, fecha, plan o algo al catálogo. Primero elige arriba "En este celular soy".';
-        btn.hidden = false;
+        var permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+        if (permission === 'granted' && pushConfig) await registerWebPush(uid);
       }
+    } catch (e) {
+      toast('No se pudo cambiar el aviso del dispositivo. Intenta de nuevo.');
+    } finally {
+      pushBusy = false;
+      renderDeviceNotifications();
     }
-    btn.addEventListener('click', function () {
-      btn.disabled = true;
-      enablePush().then(function () { toast('¡Avisos activados!'); }).catch(function (e) {
-        toast(e && e.message === 'denied' ? 'No diste permiso para los avisos.' : 'No se pudieron activar los avisos.');
-      }).then(function () { btn.disabled = false; paint(); });
-    });
-    paint();
   }
+
   function goTo(tab, sub) {
     var t = $('.tab[data-tab="' + tab + '"]');
     if (t) t.click();
@@ -2113,7 +2128,6 @@ const firebaseConfig = {
       var me = $('#who-am-i').value;
       S.me = me;
       try { localStorage.setItem('nd-me', me); } catch (err) {}
-      saveDevice().catch(function () {});
       run(function () {
         return setDoc(doc(db, 'settings', 'config'), { nameA: na, nameB: nb }, { merge: true });
       }).then(function (ok) {
@@ -2365,7 +2379,6 @@ const firebaseConfig = {
 
     setupSoloView();
     setupInstall();
-    setupNotifications();
     setupActivity();
     setupDeepLink();
     setupWrapped();
@@ -2381,18 +2394,25 @@ const firebaseConfig = {
         });
       });
 
-      $('#btn-out').addEventListener('click', function () {
-        signOut(auth);
+      $('#btn-out').addEventListener('click', async function () {
+        var btn = this;
+        btn.disabled = true;
+        try {
+          // El token se revoca mientras la cuenta todavía puede escribir en Firestore.
+          if (navigator.onLine) await stopWebPush(S.uid).catch(function () {});
+          await signOut(auth);
+        } finally { btn.disabled = false; }
       });
 
       onAuthStateChanged(auth, function (user) {
         closeWrapped();
         wrappedReads = {};
         S.uid = user ? user.uid : null;
+        pushConfig = null;
+        pushDevice = null;
         resetActivity(S.uid);
         if (user) {
-          saveDevice().catch(function () {});
-          $('#login').hidden = true;
+              $('#login').hidden = true;
           $('#shell').hidden = false;
           $('#btn-names').hidden = false;
           loadData();
@@ -2443,6 +2463,14 @@ const firebaseConfig = {
         renderAll();
       }
     }, function () {});
-    unsubs.push(unsubSettings, loadActivity(S.uid));
+    var uid = S.uid;
+    var unsubPush = onSnapshot(doc(db, 'settings', 'webPush'), function (d) {
+      if (uid !== S.uid) return;
+      var config = d.data();
+      pushConfig = config?.enabled === true && /^[A-Za-z0-9_-]{87}$/.test(config.vapidKey) ? config.vapidKey : null;
+      if (pushConfig && getPushToken(uid)) registerWebPush(uid).catch(function () {});
+      renderDeviceNotifications();
+    }, function () {});
+    unsubs.push(unsubSettings, unsubPush, loadActivity(uid));
   }
 })();
