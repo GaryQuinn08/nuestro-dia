@@ -107,7 +107,9 @@ function noticeFor(doc, id) {
   const section = field(doc, 'section'), action = field(doc, 'action');
   if (!Object.hasOwn(sections, section) || !Object.hasOwn(verbs, action)) return null;
   const [item, tab, sub = ''] = sections[section];
-  return { data: { title: 'Nuestro Día', body: `Tu pareja ${verbs[action]} ${item}.`, tab, sub, tag: 'actividad-' + id } };
+  const sender = field(doc, 'actorName')?.replace(/[\s\p{Cc}\u202A-\u202E\u2066-\u2069]+/gu, ' ').trim().slice(0, 24).trimEnd() || 'Tu pareja';
+  const verb = section === 'letters' && action === 'created' ? 'envió' : verbs[action];
+  return { data: { title: 'Nuestro Día', body: `${sender} ${verb} ${item}.`, tab, sub, tag: 'actividad-' + id } };
 }
 
 async function notify(token, id, jwk, publicKey) {

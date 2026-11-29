@@ -151,7 +151,8 @@ const firebaseConfig = {
   function stageActivity(batch, col, action) {
     if (!S.uid || !Object.hasOwn(ACTIVITY_SECTIONS, col)) return;
     var ref = doc(collection(db, ACTIVITY_COLLECTION));
-    batch.set(ref, { actorUid: S.uid, section: col, action: action, at: serverTimestamp() });
+    var actorName = cleanActivityName(S.me === 'a' || S.me === 'b' ? nm(S.me) : '');
+    batch.set(ref, { actorUid: S.uid, actorName: actorName, section: col, action: action, at: serverTimestamp() });
     return ref;
   }
 
@@ -165,8 +166,14 @@ const firebaseConfig = {
     return 'updated';
   }
 
+  function cleanActivityName(name) {
+    return typeof name === 'string' ? name.replace(/[\s\p{Cc}\u202A-\u202E\u2066-\u2069]+/gu, ' ').trim().slice(0, 24).trimEnd() : '';
+  }
+
   function activityText(item) {
-    return 'Tu pareja ' + ACTIVITY_VERBS[item.action] + ' ' + ACTIVITY_SECTIONS[item.section].item + '.';
+    var sender = cleanActivityName(item.actorName) || 'Tu pareja';
+    var verb = item.section === 'letters' && item.action === 'created' ? 'envió' : ACTIVITY_VERBS[item.action];
+    return sender + ' ' + verb + ' ' + ACTIVITY_SECTIONS[item.section].item + '.';
   }
 
   function readActivityIds(uid) {
