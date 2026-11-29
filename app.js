@@ -6,7 +6,6 @@ const firebaseConfig = {
   apiKey: 'AIzaSyAZQFSKasHuCwg1I--hrvfT75nQJvdAyxU',
   authDomain: 'citas-e16ea.firebaseapp.com',
   projectId: 'citas-e16ea',
-  messagingSenderId: '922843428138',
   appId: '1:922843428138:web:1d0df86ffa79eb414a5a53'
 };
 
@@ -130,8 +129,7 @@ const firebaseConfig = {
     var ref = doc(collection(db, col));
     var batch = writeBatch(db);
     batch.set(ref, data);
-    stageActivity(batch, col, 'created');
-    return batch.commit().then(function () { return ref; });
+    return commitActivity(batch, stageActivity(batch, col, 'created')).then(function () { return ref; });
   }
 
   var ACTIVITY_COLLECTION = 'activity';
@@ -152,9 +150,9 @@ const firebaseConfig = {
 
   function stageActivity(batch, col, action) {
     if (!S.uid || !Object.hasOwn(ACTIVITY_SECTIONS, col)) return;
-    batch.set(doc(collection(db, ACTIVITY_COLLECTION)), {
-      actorUid: S.uid, section: col, action: action, at: serverTimestamp()
-    });
+    var ref = doc(collection(db, ACTIVITY_COLLECTION));
+    batch.set(ref, { actorUid: S.uid, section: col, action: action, at: serverTimestamp() });
+    return ref;
   }
 
   function activityUpdateAction(col, data) {
@@ -214,12 +212,12 @@ const firebaseConfig = {
     var permission = 'Notification' in window && 'serviceWorker' in navigator ? Notification.permission : 'unsupported';
     var active = !!S.uid && pushDevice?.uid === S.uid;
     var standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-    var ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+    var needsHomeScreen = WEB_PUSH_WORKER && /iphone|ipad|ipod/i.test(navigator.userAgent) && !standalone;
     btn.disabled = pushBusy;
-    btn.hidden = pushConfig ? !pushSupported() || permission === 'denied' : permission !== 'default';
+    btn.hidden = needsHomeScreen || (pushConfig ? !pushSupported() || permission === 'denied' : permission !== 'default');
     btn.textContent = pushConfig && active ? 'Desactivar avisos del teléfono' : 'Activar avisos del dispositivo';
     help.textContent = pushBusy ? 'Actualizando avisos del dispositivo…'
-      : pushConfig && ios && !standalone ? 'En iPhone, abre Nuestro Día desde la pantalla de inicio para activar los avisos.'
+      : needsHomeScreen ? 'En iPhone, agrega Nuestro Día a la pantalla de inicio y ábrelo desde ahí para activar los avisos.'
       : pushConfig && active && permission === 'granted' ? 'Avisos en la barra del teléfono activados.'
       : permission === 'denied' ? 'El navegador bloquea los avisos del dispositivo.'
       : pushConfig && pushSupported() ? 'Actívalos para recibir avisos aunque cierres Nuestro Día.'
@@ -312,7 +310,8 @@ const firebaseConfig = {
   }
 
 
-  var FIREBASE_SDK = 'https://www.gstatic.com/firebasejs/10.12.2/';
+  // Send Firebase tokens only to this deployment.
+  var WEB_PUSH_WORKER = 'https://nuestro-dia-push.edgar-lopez-dguez.workers.dev';
   var pushConfig = null;
   var pushDevice = null;
   var pushBusy = false;
@@ -321,50 +320,103 @@ const firebaseConfig = {
     return 'Notification' in window && 'serviceWorker' in navigator && 'PushManager' in window;
   }
 
-  function pushOptInKey(uid) { return 'nd-web-push:' + uid; }
+  function pushOptInKey(uid) { return 'nd-browser-push:' + uid; }
 
-  function getPushToken(uid) {
+  function savedPushDevice(uid) {
     try { return localStorage.getItem(pushOptInKey(uid)); } catch (e) { return null; }
   }
 
-  function savePushToken(uid, token) {
+  function rememberPushDevice(uid, id) {
     try {
-      if (token) localStorage.setItem(pushOptInKey(uid), token);
+      if (id) localStorage.setItem(pushOptInKey(uid), id);
       else localStorage.removeItem(pushOptInKey(uid));
     } catch (e) {}
   }
 
+  function browserPushId() {
+    var id = localStorage.getItem('nd-browser-installation');
+    if (!id) {
+      id = crypto.randomUUID();
+      localStorage.setItem('nd-browser-installation', id);
+    }
+    return id;
+  }
+
+  function decodePublicKey(base64url) {
+    return Uint8Array.from(atob(base64url.replace(/-/g, '+').replace(/_/g, '/')), function (char) {
+      return char.charCodeAt(0);
+    });
+  }
+
   async function registerWebPush(uid) {
     if (!uid || uid !== S.uid || !pushConfig || !pushSupported() || Notification.permission !== 'granted') return;
-    var key = pushConfig;
-    var registration = await navigator.serviceWorker.getRegistration();
-    if (!registration) throw new Error('Aún no se registró el servicio de avisos.');
-    var sdk = await import(FIREBASE_SDK + 'firebase-messaging.js');
-    var messaging = sdk.getMessaging();
-    var token = await sdk.getToken(messaging, { vapidKey: key, serviceWorkerRegistration: registration });
-    if (!token) throw new Error('El dispositivo no devolvió un registro.');
+    var registration = await navigator.serviceWorker.ready;
+    var manager = registration.pushManager;
+    var key = decodePublicKey(pushConfig);
+    var subscription = await manager.getSubscription();
+    if (subscription) {
+      var currentKey = new Uint8Array(subscription.options.applicationServerKey || []);
+      if (key.length !== currentKey.length || key.some(function (byte, i) { return byte !== currentKey[i]; })) {
+        await subscription.unsubscribe();
+        subscription = null;
+      }
+    }
+    if (!subscription) subscription = await manager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
     if (uid !== S.uid) return;
-    var previous = getPushToken(uid);
-    var batch = writeBatch(db);
-    batch.set(doc(db, 'settings', 'device-' + token), {
-      kind: 'device', uid: uid, token: token, webPush: true, updatedAt: serverTimestamp()
+
+    var id = browserPushId();
+    var info = subscription.toJSON();
+    await setDoc(doc(db, 'settings', 'browser-push-' + id), {
+      kind: 'browser-push', uid: uid, endpoint: info.endpoint,
+      p256dh: info.keys.p256dh, auth: info.keys.auth, updatedAt: serverTimestamp()
     });
-    if (previous && previous !== token) batch.delete(doc(db, 'settings', 'device-' + previous));
-    await batch.commit();
     if (uid === S.uid) {
-      savePushToken(uid, token);
-      pushDevice = { uid: uid, token: token };
+      rememberPushDevice(uid, id);
+      pushDevice = { uid: uid, id: id };
     }
   }
 
   async function stopWebPush(uid) {
-    var token = pushDevice?.uid === uid ? pushDevice.token : getPushToken(uid);
-    if (!token) return;
-    var batch = writeBatch(db);
-    batch.delete(doc(db, 'settings', 'device-' + token));
-    await batch.commit();
-    savePushToken(uid, null);
+    var id = pushDevice?.uid === uid ? pushDevice.id : savedPushDevice(uid);
+    if (!id) return;
+    var registration = await navigator.serviceWorker.getRegistration();
+    var subscription = registration && await registration.pushManager.getSubscription();
+    if (subscription) await subscription.unsubscribe();
+    rememberPushDevice(uid, null);
     if (pushDevice?.uid === uid) pushDevice = null;
+    if (navigator.onLine) {
+      var batch = writeBatch(db);
+      batch.delete(doc(db, 'settings', 'browser-push-' + id));
+      await batch.commit();
+    }
+  }
+
+  async function loadWebPush(uid) {
+    if (!WEB_PUSH_WORKER || !pushSupported()) return;
+    var response = await fetch(WEB_PUSH_WORKER + '/config', { cache: 'no-store' });
+    if (!response.ok) return;
+    var config = await response.json();
+    if (uid !== S.uid || !/^[A-Za-z0-9_-]{87}$/.test(config.vapidKey)) return;
+    pushConfig = config.vapidKey;
+    renderDeviceNotifications();
+    if (savedPushDevice(uid)) await registerWebPush(uid);
+    renderDeviceNotifications();
+  }
+
+  async function sendActivityPush(ref, user) {
+    if (!WEB_PUSH_WORKER || !ref || !user) return;
+    var token = await user.getIdToken();
+    var url = WEB_PUSH_WORKER + '/notify/' + encodeURIComponent(ref.id);
+    var options = { method: 'POST', headers: { Authorization: 'Bearer ' + token }, keepalive: true, redirect: 'error' };
+    var result = await fetch(url, options).catch(function () { return null; });
+    if (!result || result.status >= 500) await fetch(url, options);
+  }
+
+  function commitActivity(batch, ref) {
+    var user = auth?.currentUser;
+    return batch.commit().then(function () {
+      sendActivityPush(ref, user).catch(function () {});
+    });
   }
 
   async function changeDeviceNotifications() {
@@ -411,8 +463,7 @@ const firebaseConfig = {
       var batch = writeBatch(db);
       batch.update(doc(db, p), data);
       var action = activityUpdateAction(col, data);
-      if (action) stageActivity(batch, col, action);
-      return batch.commit();
+      return commitActivity(batch, action ? stageActivity(batch, col, action) : null);
     });
   }
   function del(col, id) {
@@ -420,8 +471,7 @@ const firebaseConfig = {
     return seq(p, function () {
       var batch = writeBatch(db);
       batch.delete(doc(db, p));
-      stageActivity(batch, col, 'deleted');
-      return batch.commit();
+      return commitActivity(batch, stageActivity(batch, col, 'deleted'));
     });
   }
 
@@ -2398,8 +2448,8 @@ const firebaseConfig = {
         var btn = this;
         btn.disabled = true;
         try {
-          // El token se revoca mientras la cuenta todavía puede escribir en Firestore.
-          if (navigator.onLine) await stopWebPush(S.uid).catch(function () {});
+          // Quita la suscripción antes de cerrar la sesión de Firebase.
+          await stopWebPush(S.uid).catch(function () {});
           await signOut(auth);
         } finally { btn.disabled = false; }
       });
@@ -2464,13 +2514,7 @@ const firebaseConfig = {
       }
     }, function () {});
     var uid = S.uid;
-    var unsubPush = onSnapshot(doc(db, 'settings', 'webPush'), function (d) {
-      if (uid !== S.uid) return;
-      var config = d.data();
-      pushConfig = config?.enabled === true && /^[A-Za-z0-9_-]{87}$/.test(config.vapidKey) ? config.vapidKey : null;
-      if (pushConfig && getPushToken(uid)) registerWebPush(uid).catch(function () {});
-      renderDeviceNotifications();
-    }, function () {});
-    unsubs.push(unsubSettings, unsubPush, loadActivity(uid));
+    loadWebPush(uid).catch(function () {});
+    unsubs.push(unsubSettings, loadActivity(uid));
   }
 })();
