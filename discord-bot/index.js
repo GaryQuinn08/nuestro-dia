@@ -7,6 +7,9 @@ const { initializeApp, applicationDefault } = require('firebase-admin/app');
 const { getFirestore } = require('firebase-admin/firestore');
 const { collectActivity, presenceActivities, containsSpotifyLink, startJam, nextJam } = require('./activity');
 const { activityStore } = require('./store');
+const { activityTypes, settingsStore } = require('./settings');
+const { community, commands: communityCommands } = require('./community');
+const { dashboard } = require('./dashboard');
 
 function required(name) {
   const value = process.env[name]?.trim();
@@ -28,11 +31,16 @@ const app = initializeApp({
   projectId: required('FIREBASE_PROJECT_ID'),
 });
 const databaseId = process.env.FIRESTORE_DATABASE_ID?.trim();
-const store = activityStore(databaseId ? getFirestore(app, databaseId) : getFirestore(app), guildId);
+const db = databaseId ? getFirestore(app, databaseId) : getFirestore(app);
+const store = activityStore(db, guildId);
+const settings = settingsStore(db, guildId, channelId);
+const extras = community(db, guildId, settings);
+const memberEvents = process.env.NYAPPY_MEMBER_EVENTS === 'true';
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds, GatewayIntentBits.GuildPresences,
     GatewayIntentBits.GuildVoiceStates, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent,
+    ...(memberEvents ? [GatewayIntentBits.GuildMembers] : []),
   ],
 });
 
@@ -53,6 +61,7 @@ let connected = false;
 let tracking = false;
 let shuttingDown = false;
 let heartbeat;
+let panel;
 let queue = Promise.resolve();
 
 function report(error) {
@@ -76,7 +85,10 @@ function snapshot() {
     voice: guild.voiceStates.cache.get(id),
     ...presenceActivities(guild.presences.cache.get(id)),
   })));
-  return { ...activity, available: true };
+  const enabled = settings.current().activity;
+  const sessions = Object.fromEntries(Object.entries(activity.sessions)
+    .filter(([, session]) => enabled[activityTypes[session.type]]));
+  return { ...activity, sessions, available: true, jamEnabled: enabled.jam };
 }
 
 function withSharedSessions(sessions, jamActive, game) {
@@ -97,8 +109,8 @@ function scheduleJamCheck() {
   }
 }
 
-async function observe({ sessions, matchingTracks, available }, at) {
-  const next = available ? nextJam(jam, matchingTracks, at) : null;
+async function observe({ sessions, matchingTracks, jamEnabled }, at) {
+  const next = jamEnabled ? nextJam(jam, matchingTracks, at) : null;
   const activeJam = next?.finished ? null : next;
   const game = currentGame(sessions);
   const jamEndedAt = next?.finished ? next.endedAt : null;
@@ -171,25 +183,48 @@ client.on(Events.VoiceStateUpdate, (before, after) => {
       (before.channelId !== after.channelId || before.selfVideo !== after.selfVideo ||
        before.streaming !== after.streaming)) observeSoon();
 });
+client.on(Events.GuildMemberAdd, (member) => {
+  if (tracking && !shuttingDown && member.guild.id === guildId) void extras.welcome(member, report).catch(report);
+});
 client.on(Events.MessageCreate, (message) => {
-  if (tracking && !shuttingDown && message.guildId === guildId && !message.author.bot &&
-      !message.system && !message.webhookId && userIds.includes(message.author.id)) {
-    const startsJam = message.channelId === channelId && containsSpotifyLink(message.content);
-    const metadata = { id: message.id, userId: message.author.id, channelId: message.channelId, at: message.createdTimestamp };
-    const current = startsJam ? snapshot() : null;
-    const at = Date.now();
-    enqueue(async () => {
-      if (!current?.available || jam) return store.recordMessage(metadata);
-      const sessions = withSharedSessions(current.sessions, true, currentGame(current.sessions));
-      if (!await store.sync(sessions, at, { jamInvite: metadata })) return;
-      jam = startJam(at, current.matchingTracks);
-      scheduleJamCheck();
-    });
-  }
+  if (!tracking || shuttingDown || message.guildId !== guildId || message.author.bot || message.system || message.webhookId) return;
+  void extras.message(message.author.id, message.createdTimestamp).catch(report);
+  if (!userIds.includes(message.author.id)) return;
+
+  const { activity, jamChannelId } = settings.current();
+  const startsJam = activity.jam && message.channelId === jamChannelId && containsSpotifyLink(message.content);
+  if (!activity.messages && !startsJam) return;
+  const metadata = { id: message.id, userId: message.author.id, channelId: message.channelId, at: message.createdTimestamp };
+  const current = startsJam ? snapshot() : null;
+  const at = Date.now();
+  enqueue(async () => {
+    if (!current?.available || jam) {
+      if (activity.messages) await store.recordMessage(metadata);
+      return;
+    }
+    const sessions = withSharedSessions(current.sessions, true, currentGame(current.sessions));
+    if (!await store.sync(sessions, at, { jamInvite: metadata, countMessage: activity.messages })) return;
+    jam = startJam(at, current.matchingTracks);
+    scheduleJamCheck();
+  });
 });
 client.on(Events.InteractionCreate, async (interaction) => {
-  const supported = interaction.isChatInputCommand() && commands.some(({ name }) => name === interaction.commandName);
-  if (!supported || interaction.guildId !== guildId) return;
+  if (interaction.guildId !== guildId) return;
+  const extra = (interaction.isChatInputCommand() || interaction.isAutocomplete()) &&
+    communityCommands.some(({ name }) => name === interaction.commandName);
+  if (extra && tracking && !shuttingDown) {
+    try {
+      await extras.interaction(interaction);
+    } catch (error) {
+      report(error);
+      if (interaction.deferred) await interaction.editReply('Nyappy no pudo completar el comando.').catch(report);
+      else if (interaction.isChatInputCommand() && !interaction.replied) {
+        await interaction.reply({ content: 'Nyappy no pudo completar el comando.', flags: MessageFlags.Ephemeral }).catch(report);
+      }
+    }
+    return;
+  }
+  if (!interaction.isChatInputCommand() || !commands.some(({ name }) => name === interaction.commandName)) return;
   try {
     if (!userIds.includes(interaction.user.id)) {
       await interaction.reply({ content: 'Este registro es para los dos participantes configurados.', flags: MessageFlags.Ephemeral });
@@ -230,6 +265,7 @@ client.on(Events.Error, report);
 async function stop(at) {
   if (shuttingDown) return;
   shuttingDown = true;
+  panel?.close();
   clearInterval(heartbeat);
   clearTimeout(jamTimer);
   await enqueue(async () => {
@@ -245,19 +281,27 @@ async function main() {
   await ready;
   guild = client.guilds.cache.get(guildId);
   if (!guild?.available) throw new Error('El bot no encuentra el servidor configurado.');
-  const chat = await guild.channels.fetch(channelId);
-  if (!chat?.isTextBased()) throw new Error('El canal configurado debe admitir mensajes de texto.');
-
+  await settings.initialize();
   await store.acquire();
   heartbeat = setInterval(observeSoon, heartbeatMs);
   process.once('SIGTERM', () => void stop(Date.now()));
   process.once('SIGINT', () => void stop(Date.now()));
   try {
-    for (const command of commands) await guild.commands.create(command.toJSON());
+    for (const command of [...commands, ...communityCommands]) await guild.commands.create(command.toJSON());
     connected = client.isReady() && guild.available;
     tracking = true;
     const initial = snapshot();
     await enqueue(() => observe(initial, Date.now()));
+    panel = dashboard({ guild, settings, onSaved: observeSoon, memberEvents, report });
+    if (panel) {
+      const port = Number(process.env.PORT || 3000);
+      const host = process.env.DASHBOARD_HOST || '127.0.0.1';
+      await new Promise((resolve, reject) => {
+        panel.once('error', reject);
+        panel.listen(port, host, resolve);
+      });
+      console.log('El panel de Nyappy está activo.');
+    }
     console.log('Nyappy está conectado.');
   } catch (error) {
     await stop(Date.now());

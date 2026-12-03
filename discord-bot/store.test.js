@@ -54,3 +54,28 @@ test('Firestore conserva sesiones y totales, evita duplicados y recupera una int
     });
     await replacement.sync({}, jamStart + 14_000, { release: true });
   });
+
+test('Firestore guarda la configuración del panel y limita el XP a un premio por minuto',
+  { skip: !process.env.FIRESTORE_EMULATOR_HOST, timeout: 20_000 }, async (t) => {
+    const { settingsStore } = require('./settings');
+    const { community } = require('./community');
+    const app = initializeApp({ projectId: 'demo-nuestro-dia' }, 'community-test');
+    t.after(() => deleteApp(app));
+    const db = getFirestore(app);
+    const guildId = randomUUID();
+    const settings = settingsStore(db, guildId, 'primero');
+    await settings.initialize();
+    const communityFeatures = community(db, guildId, settings);
+    const score = db.collection('discordActivity').doc(guildId).collection('levels').doc('persona');
+    await communityFeatures.message('persona', 1000);
+    assert.equal((await score.get()).exists, false);
+
+    await settings.save({ ...settings.current(), levels: true, jamChannelId: 'nuevo' });
+    const loaded = settingsStore(db, guildId, 'primero');
+    await loaded.initialize();
+    assert.equal(loaded.current().jamChannelId, 'nuevo');
+    await communityFeatures.message('persona', 2000);
+    await communityFeatures.message('persona', 61_999);
+    await communityFeatures.message('persona', 62_000);
+    assert.deepEqual((await score.get()).data(), { xp: 20, lastMessageAt: 62_000 });
+  });

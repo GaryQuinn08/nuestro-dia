@@ -35,3 +35,15 @@ Nyappy acepta enlaces de Spotify normales y cortos, como `open.spotify.com` y `s
 En Firestore, `discordActivity/<servidor>` contiene las subcolecciones `sessions`, `messages`, `stats` y `bot`. Las sesiones tienen fecha de inicio y fin, duración en milisegundos y participantes. Los totales se actualizan al cerrar cada sesión y el resumen incluye también las sesiones abiertas.
 
 Ejecuta `npm test` para probar la detección de enlaces, la comparación de canciones y el temporizador de Jam. Si defines `FIRESTORE_EMULATOR_HOST`, la misma orden prueba también el guardado en el emulador de Cloud Firestore.
+
+## Panel de administración
+
+El panel se ejecuta junto a Nyappy. Puedes encender o apagar los registros, cambiar el canal de Jam, definir el saludo y rol de entrada, habilitar niveles y diversión, y crear respuestas de Discord. Guarda los ajustes en Firestore y los aplica sin reiniciar el bot. El panel permite entrar únicamente a cuentas con **Administrador** en el servidor configurado.
+
+1. En la aplicación de Nyappy, abre **OAuth2** en el portal de Discord. Copia el secreto del cliente en `DISCORD_CLIENT_SECRET` en el entorno privado del servicio. En **Redirects** registra la dirección del panel seguida de `/auth/discord/callback`.
+2. Configura `DASHBOARD_ORIGIN` con la dirección del panel, sin rutas. Para probar en el mismo equipo usa `http://localhost:3000`. Para usarlo desde otros equipos, publica el servicio bajo HTTPS con un alojamiento que mantenga el bot activo y que permita exponer su puerto web. Si tu alojamiento requiere escuchar en todas las interfaces, configura `DASHBOARD_HOST=0.0.0.0`.
+3. Genera un secreto de sesión independiente del token de Nyappy, de al menos 32 caracteres, y guárdalo en `DASHBOARD_SESSION_SECRET`. Puedes generar uno con `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`.
+4. Para bienvenidas y autoroles, activa **Server Members Intent** en Discord y `NYAPPY_MEMBER_EVENTS=true` en el servicio. Concede **Enviar mensajes** en el canal de bienvenida. Para autoroles, concede **Gestionar roles** y coloca el rol de Nyappy por encima de los roles que va a asignar.
+5. Ejecuta `npm start` y abre la dirección de `DASHBOARD_ORIGIN`. Si ejecutas Nyappy sin panel web, deja esa variable sin configurar.
+
+Los comandos adicionales se instalan en el servidor al arrancar Nyappy. Si activas los niveles, `/nivel` muestra el progreso personal y `/ranking` los cinco mejores niveles del servidor. El XP se calcula con mensajes de miembros humanos en canales visibles para el bot. `/abrazo` y `/dado` pertenecen al módulo de diversión. `/respuesta nombre` muestra uno de los textos definidos en el panel.

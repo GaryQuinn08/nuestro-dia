@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#16131e">
+  <meta name="description" content="Configura los módulos de Nyappy en tu servidor de Discord.">
+  <title>Nyappy · Panel de Discord</title>
+  <link rel="stylesheet" href="/panel.css">
+  <script src="/panel.js" defer></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <a href="/" class="wordmark"><span class="emblem" aria-hidden="true">N</span><span>Nyappy<small>Nuestro Día</small></span></a>
+    <div class="server" id="server-card" hidden>
+      <span class="server-icon" aria-hidden="true" id="server-initial">N</span>
+      <div><strong id="server-name"></strong><span class="server-state" id="server-state"></span></div>
+    </div>
+    <nav id="navigation" hidden aria-label="Secciones del panel">
+      <a href="#actividad">Actividad</a>
+      <a href="#miembros">Miembros</a>
+      <a href="#comunidad">Comunidad</a>
+      <a href="#respuestas">Respuestas</a>
+    </nav>
+    <form action="/auth/logout" method="post" id="logout" class="account" hidden>
+      <span id="account-name"></span><button type="submit" class="quiet">Cerrar sesión</button>
+    </form>
+  </aside>
+
+  <main>
+    <header class="hero">
+      <p class="overline">Panel de Discord</p>
+      <h1>Configura a Nyappy</h1>
+      <p>Organiza la actividad compartida y elige cómo participa Nyappy en tu servidor.</p>
+      <div class="cat" aria-hidden="true"><i></i><b></b><span></span></div>
+    </header>
+    <section id="login" class="card login">
+      <h2>Administra tu servidor</h2>
+      <p id="login-message" role="status">Comprobando la sesión de Discord…</p>
+      <a class="button" id="login-link" href="/auth/discord" hidden>Entrar con Discord</a>
+    </section>
+
+    <form id="settings" hidden>
+      <div class="save-bar">
+        <p role="status" id="feedback">Ajustes guardados</p>
+        <button type="submit" class="button" id="save" disabled>Guardar cambios</button>
+      </div>
+      <fieldset id="settings-fields">
+        <section class="section" id="actividad">
+          <div class="section-title"><h2>Actividad compartida</h2><p>Registro de las dos cuentas configuradas.</p></div>
+          <div class="card split">
+            <div>
+              <h3>Jams de Spotify</h3>
+              <p>Nyappy inicia el registro al detectar un enlace de Spotify en este canal.</p>
+            </div>
+            <div>
+              <label class="toggle"><span>Registrar Jams</span><input type="checkbox" name="jam" role="switch"></label>
+              <label class="field" for="jam-channel">Canal de Jam<select id="jam-channel" name="jamChannelId"></select></label>
+            </div>
+          </div>
+          <div class="card activity-options">
+            <label class="toggle"><span>Reproducciones de Spotify</span><input type="checkbox" name="spotify" role="switch"></label>
+            <label class="toggle"><span>Juegos y partidas</span><input type="checkbox" name="games" role="switch"></label>
+            <label class="toggle"><span>Transmisiones</span><input type="checkbox" name="streams" role="switch"></label>
+            <label class="toggle"><span>Llamadas y videollamadas</span><input type="checkbox" name="calls" role="switch"></label>
+            <label class="toggle"><span>Conteo de mensajes</span><input type="checkbox" name="messages" role="switch"></label>
+          </div>
+        </section>
+
+        <section class="section" id="miembros">
+          <div class="section-title"><h2>Nuevos miembros</h2><p>Elige cómo recibe Nyappy a quienes se unen.</p></div>
+          <p class="notice" id="members-notice" hidden>Activa <strong>Server Members Intent</strong> en Discord y <code>NYAPPY_MEMBER_EVENTS</code> en el servicio para usar estas opciones.</p>
+          <div class="card member-options">
+            <label class="toggle"><span>Enviar bienvenida</span><input type="checkbox" name="welcome" role="switch"></label>
+            <label class="field" for="welcome-channel">Canal de bienvenida<select id="welcome-channel" name="welcomeChannelId"></select></label>
+            <label class="field" for="welcome-message">Mensaje<textarea rows="3" maxlength="800" id="welcome-message" name="welcomeMessage"></textarea></label>
+            <p class="hint"><code>{usuario}</code> menciona al miembro y <code>{servidor}</code> inserta el nombre del servidor.</p>
+            <label class="field" for="auto-role">Rol al entrar<select id="auto-role" name="autoRoleId"></select></label>
+          </div>
+        </section>
+
+        <section class="section" id="comunidad">
+          <div class="section-title"><h2>Comunidad</h2><p>Comandos para los miembros del servidor.</p></div>
+          <div class="tile-grid">
+            <article class="card">
+              <label class="toggle"><span>Niveles y ranking</span><input type="checkbox" name="levels" role="switch"></label>
+              <p>Da XP por mensajes, con un minuto entre premios por persona.</p>
+              <div class="commands"><code>/nivel</code><code>/ranking</code></div>
+            </article>
+            <article class="card">
+              <label class="toggle"><span>Diversión</span><input type="checkbox" name="fun" role="switch"></label>
+              <p>Manda un abrazo a otra persona o lanza un dado en el chat.</p>
+              <div class="commands"><code>/abrazo</code><code>/dado</code></div>
+            </article>
+          </div>
+        </section>
+
+        <section class="section" id="respuestas">
+          <div class="section-title"><h2>Respuestas personalizadas</h2><p>Guarda hasta 12 respuestas para <code>/respuesta</code>.</p></div>
+          <div class="card">
+            <div id="reply-list"></div>
+            <p class="hint" id="empty-replies">Todavía no hay respuestas.</p>
+            <button class="quiet" type="button" id="add-reply">Añadir respuesta</button>
+          </div>
+        </section>
+      </fieldset>
+    </form>
+  </main>
+  <template id="reply-template">
+    <div class="reply">
+      <label class="field">Nombre<input class="reply-name" maxlength="24" pattern="[a-zA-Z0-9_\-]+" required placeholder="reglas"></label>
+      <label class="field">Respuesta<textarea class="reply-text" maxlength="500" rows="2" required></textarea></label>
+      <button class="quiet danger" type="button">Quitar</button>
+    </div>
+  </template>
+</body>
+</html>

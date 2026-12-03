@@ -40,10 +40,12 @@ function activityStore(db, guildId) {
     });
   }
 
-  async function sync(desired, at, { release = false, jamEndedAt = null, jamInvite } = {}) {
+  async function sync(desired, at, { release = false, jamEndedAt = null, jamInvite, countMessage = true } = {}) {
     return db.runTransaction(async (transaction) => {
-      const receipt = jamInvite && root.collection('messages').doc(jamInvite.id);
+      const receipt = jamInvite && root.collection('jamInvites').doc(jamInvite.id);
+      const messageReceipt = jamInvite && countMessage && root.collection('messages').doc(jamInvite.id);
       if (receipt && (await transaction.get(receipt)).exists) return false;
+      const counted = messageReceipt && (await transaction.get(messageReceipt)).exists;
       const current = (await transaction.get(live)).data();
       if (current?.owner !== owner) {
         throw new Error('Este proceso perdió el control del registro.', { cause: 'lease-lost' });
@@ -59,7 +61,8 @@ function activityStore(db, guildId) {
           ? session : { id: randomUUID(), data, startedAt: observedAt }];
       }));
       saveClosed(transaction, closed, observedAt, jamEndedAt);
-      if (receipt) writeMessage(transaction, receipt, jamInvite);
+      if (receipt) transaction.create(receipt, { at: jamInvite.at });
+      if (messageReceipt && !counted) writeMessage(transaction, messageReceipt, jamInvite);
 
       transaction.set(live, {
         owner: release ? null : owner,
