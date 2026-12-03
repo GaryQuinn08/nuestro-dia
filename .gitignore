@@ -2,3 +2,5 @@ node_modules/
 functions/node_modules/
 *.log
 .firebase/
+
+/discord-bot/.env

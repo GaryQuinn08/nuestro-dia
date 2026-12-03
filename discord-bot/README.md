@@ -1,0 +1,37 @@
+# Nyappy, el bot de Discord de Nuestro Día
+
+El bot registra la actividad de dos cuentas en un servidor de Discord y la guarda en Firestore. Ambos participantes deben estar de acuerdo con el registro y con los canales a los que tendrá acceso el bot.
+
+| Actividad | Qué se guarda |
+| --- | --- |
+| Spotify | Título, artista si está disponible y tiempo observado por usuario. Ambos deben conectar Spotify a Discord y mostrarlo como estado. |
+| Jam | Cuando cualquiera de los dos comparte un enlace de Spotify en el chat configurado, Nyappy empieza a contar. Pueden cerrarla por su cuenta con `/jam terminar`. |
+| Juegos | Tiempo y nombre del juego visible por persona. Si Discord muestra el mismo juego para ambos, se guarda la coincidencia. Usen `/juego confirmar` para registrar que están jugando juntos y `/juego terminar` para cerrar ese registro. También se cierra si dejan de mostrar el mismo juego. |
+| Transmisiones | Duración de «Go Live» por persona. Si el usuario tiene un juego activo mientras transmite, se registra ese título como posible juego transmitido. Discord informa que hay transmisión, pero no la ventana que se comparte. |
+| Llamadas | Tiempo en el mismo canal de voz y tiempo de ese intervalo con al menos una cámara encendida. |
+| Mensajes | Conteo en los canales de texto visibles para el bot, con ID del mensaje, autor, canal y hora para evitar duplicados. No se guardan textos, archivos, audio ni video. |
+
+Nyappy acepta enlaces de Spotify normales y cortos, como `open.spotify.com` y `spotify.link`. Un enlace a una canción también inicia el conteo en ese chat. Tienen hasta 60 segundos para aparecer escuchando la misma canción en Discord. Una vez que coinciden, Nyappy compara el ID de la canción y, si falta, usa título y artista. Si pasan 6 segundos con canciones distintas o con un estado ausente, la Jam se cierra desde el momento en que dejaron de coincidir.
+
+`/resumen` muestra los totales de forma privada para cualquiera de los dos. El registro empieza al ejecutar el bot. Los mensajes directos, las llamadas privadas y la actividad que Discord oculta quedan fuera. Una interrupción repentina puede dejar hasta unos 30 segundos sin guardar en condiciones normales. El bot cierra las sesiones previas en el último momento guardado y vuelve a observar al reconectarse.
+
+## Puesta en marcha
+
+1. En el [portal de desarrolladores de Discord](https://discord.com/developers/applications), crea una aplicación con bot llamada **Nyappy** y activa **Presence Intent** y **Message Content Intent** en **Bot → Privileged Gateway Intents**. Nyappy examina el texto del chat configurado para detectar los enlaces y descarta ese texto sin guardarlo.
+2. Instala la aplicación en el servidor con los alcances `bot` y `applications.commands`. El bot requiere **Ver canal** en los canales a registrar, incluido el chat para compartir enlaces de Spotify. Limita ese chat a los dos participantes y al bot.
+3. En Discord activa **Modo desarrollador** y copia los IDs del servidor, del chat y de las dos cuentas.
+4. Usa el proyecto Firebase de la app o configura otro en `FIREBASE_PROJECT_ID`. Si usas una base con nombre, indica `FIRESTORE_DATABASE_ID`. Antes de ejecutarlo con datos reales, verifica que tus reglas de Firestore deneguen el acceso desde clientes a `discordActivity/{document=**}`, incluidos los accesos que concedan reglas más generales. Para el proceso del bot usa una cuenta de servicio con el rol **Cloud Datastore User** y credenciales de aplicación de Google. En tu equipo puedes indicar en `GOOGLE_APPLICATION_CREDENTIALS` la ruta a la credencial, fuera del repositorio. En Google Cloud puedes asignar la cuenta de servicio directamente al proceso.
+5. Con Node.js 22 o posterior, abre la carpeta `discord-bot` y ejecuta:
+
+   ```bash
+   npm ci
+   cp .env.example .env
+   ```
+
+   Completa `.env`. Escribe los dos IDs separados por coma y guarda el token solo en ese archivo o en las variables privadas del alojamiento. Después ejecuta `npm start`. Mantén una instancia en ejecución continua para que pueda recibir los eventos de Discord.
+
+## Datos y pruebas
+
+En Firestore, `discordActivity/<servidor>` contiene las subcolecciones `sessions`, `messages`, `stats` y `bot`. Las sesiones tienen fecha de inicio y fin, duración en milisegundos y participantes. Los totales se actualizan al cerrar cada sesión y el resumen incluye también las sesiones abiertas.
+
+Ejecuta `npm test` para probar la detección de enlaces, la comparación de canciones y el temporizador de Jam. Si defines `FIRESTORE_EMULATOR_HOST`, la misma orden prueba también el guardado en el emulador de Cloud Firestore.
