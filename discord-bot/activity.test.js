@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { ActivityType } = require('discord.js');
-const { collectActivity, containsSpotifyLink, nextJam, presenceActivities, startJam } = require('./activity');
+const { collectActivity, containsSpotifyLink, mediaActivity, nextJam, presenceActivities, startJam } = require('./activity');
 
 test('interpreta las presencias visibles y distingue coincidencia, cámara y transmisión', () => {
   const activity = presenceActivities({ activities: [
@@ -42,6 +42,29 @@ test('identifica enlaces de Spotify en mensajes de Discord', () => {
   assert.equal(containsSpotifyLink('https://spotify.link.ejemplo.com/jam'), false);
   assert.equal(containsSpotifyLink('https://open.spotify.com@ejemplo.com/track/ABC'), false);
   assert.equal(containsSpotifyLink('Spotify sin enlace'), false);
+});
+
+test('separa Netflix de los juegos y cuenta videos solo mientras comparten una transmisión', () => {
+  const first = { id: '1', voice: { channelId: 'voz', streaming: true }, ...presenceActivities({
+    activities: [{ type: ActivityType.Playing, name: 'Netflix', details: 'Una serie' }],
+  }) };
+  const second = { id: '2', voice: { channelId: 'voz' } };
+  const people = ['1', '2'];
+  const { sessions, sharedStreams } = collectActivity([first, second]);
+  assert.equal(sessions['game:1'], undefined);
+  assert.deepEqual(mediaActivity(sharedStreams, null, null, people), {
+    type: 'viewedMedia', name: 'Una serie', service: 'Netflix', channelId: 'voz', streamerId: '1', participants: people,
+  });
+  const stream = { streamerId: '1', channelId: 'voz' };
+  assert.equal(mediaActivity(sharedStreams, null, stream, people), null);
+  const manual = { ...stream, name: 'Otro video', service: null };
+  first.media = null;
+  assert.equal(mediaActivity(collectActivity([first, second]).sharedStreams, manual, null, people).name, 'Otro video');
+  first.voice.streaming = false;
+  assert.equal(mediaActivity(collectActivity([first, second]).sharedStreams, manual, null, people), null);
+  first.voice.streaming = true;
+  second.voice.channelId = 'otra';
+  assert.equal(mediaActivity(collectActivity([first, second]).sharedStreams, manual, null, people), null);
 });
 
 test('compara por ID de Spotify y usa título y artista cuando falta el ID', () => {

@@ -13,7 +13,11 @@ El bot registra la actividad de dos cuentas en un servidor de Discord y la guard
 
 Nyappy acepta enlaces de Spotify normales y cortos, como `open.spotify.com` y `spotify.link`. Un enlace a una canción también inicia el conteo en ese chat. Tienen hasta 60 segundos para aparecer escuchando la misma canción en Discord. Una vez que coinciden, Nyappy compara el ID de la canción y, si falta, usa título y artista. Si pasan 6 segundos con canciones distintas o con un estado ausente, la Jam se cierra desde el momento en que dejaron de coincidir.
 
-`/resumen` muestra los totales de forma privada para cualquiera de los dos. El registro empieza al ejecutar el bot. Los mensajes directos, las llamadas privadas y la actividad que Discord oculta quedan fuera. Una interrupción repentina puede dejar hasta unos 30 segundos sin guardar en condiciones normales. El bot cierra las sesiones previas en el último momento guardado y vuelve a observar al reconectarse.
+`/resumen` muestra los totales de forma privada para cualquiera de los dos. El registro automático requiere que Discord comparta la actividad. Los mensajes directos y las llamadas privadas quedan fuera. Una interrupción repentina puede dejar hasta unos 30 segundos sin guardar en condiciones normales. El bot cierra las sesiones previas en el último momento guardado y vuelve a observar al reconectarse.
+
+Si Discord muestra Netflix como actividad de quien transmite mientras ambos están en el mismo canal de voz, Nyappy cuenta el tiempo en «Películas, series y videos vistos juntos». Si Discord no muestra la plataforma o el título, usa `/ver iniciar titulo:… plataforma:Netflix`. El comando también sirve para otros videos. El registro termina al parar la transmisión, separarse de canal o usar `/ver terminar`.
+
+Para indicar un juego que Discord no muestra mientras ambos están en el mismo canal de voz, usa `/juego confirmar titulo:…`. Ese registro termina con `/juego terminar` o al separarse de canal. Para un juego que uno transmite al otro, usa `/juego ver titulo:…`.
 
 ## Puesta en marcha
 
