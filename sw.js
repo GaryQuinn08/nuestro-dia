@@ -2,7 +2,7 @@
    Red primero: si hay internet, siempre se baja la versión más nueva de la página
    (así no se queda una copia vieja). Sin internet, abre la última copia guardada.
    Firebase, fuentes y las APIs de búsqueda van directo a la red, no se guardan aquí. */
-const CACHE = 'nuestro-dia-v12';
+const CACHE = 'nuestro-dia-v13';
 const SHELL = [
   './', 'index.html', 'style.css', 'app.js', 'manifest.json',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
@@ -56,7 +56,7 @@ self.addEventListener('push', function (e) {
     icon: 'icons/icon-192.png',
     badge: 'icons/badge-96.png',
     tag: d.tag || undefined,
-    data: { tab: d.tab || '', sub: d.sub || '' }
+    data: { tab: d.tab || '', sub: d.sub || '', game: d.game || '' }
   }));
 });
 
@@ -64,11 +64,12 @@ self.addEventListener('notificationclick', function (e) {
   e.notification.close();
   var d = e.notification.data || {};
   var qs = d.tab ? '?tab=' + encodeURIComponent(d.tab) + (d.sub ? '&sub=' + encodeURIComponent(d.sub) : '') : '';
+  if (d.game) qs += (qs ? '&' : '?') + 'juego=' + encodeURIComponent(d.game);
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
     for (var i = 0; i < list.length; i++) {
       var c = list[i];
       if (c.url.startsWith(self.registration.scope) && 'focus' in c) {
-        c.postMessage({ type: 'nd-goto', tab: d.tab, sub: d.sub });
+        c.postMessage({ type: 'nd-goto', tab: d.tab, sub: d.sub, game: d.game });
         return c.focus();
       }
     }

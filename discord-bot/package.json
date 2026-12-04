@@ -1,0 +1,14 @@
+{
+  "name": "nyappy-discord-bot",
+  "version": "1.0.0",
+  "private": true,
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env index.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "discord.js": "14.28.1",
+    "firebase-admin": "14.5.1"
+  }
+}
