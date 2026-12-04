@@ -1,6 +1,7 @@
 const { randomUUID } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
 const { FieldValue } = require('firebase-admin/firestore');
+const { catalog } = require('./game-catalog');
 
 const LEASE_MS = 120_000;
 
@@ -9,6 +10,7 @@ function activityStore(db, guildId) {
   const live = root.collection('bot').doc('live');
   const totals = root.collection('stats').doc('totals');
   const owner = randomUUID();
+  const games = catalog(db);
 
   function saveClosed(transaction, entries, at, jamEndedAt = null) {
     const counts = {};
@@ -35,7 +37,11 @@ function activityStore(db, guildId) {
       if (prior?.owner && prior.leaseUntil > now) {
         throw new Error('Ya hay otra instancia del bot para este servidor. Intenta de nuevo en dos minutos.');
       }
-      if (prior) saveClosed(transaction, Object.values(prior.open), prior.lastSeenAt);
+      if (prior) {
+        const shared = prior.open.sharedGame;
+        if (shared) games.track(transaction, await games.entries(transaction), shared.data, shared.startedAt, prior.lastSeenAt);
+        saveClosed(transaction, Object.values(prior.open), prior.lastSeenAt);
+      }
       transaction.set(live, { owner, open: {}, lastSeenAt: now, leaseUntil: now + LEASE_MS });
     });
   }
@@ -60,6 +66,14 @@ function activityStore(db, guildId) {
         return [key, isDeepStrictEqual(session?.data, data)
           ? session : { id: randomUUID(), data, startedAt: observedAt }];
       }));
+      const shared = current.open.sharedGame;
+      const sharedClosed = closed.some((session) => session.data.type === 'sharedGame');
+      const sharedOpened = open.sharedGame && open.sharedGame.id !== shared?.id;
+      if (sharedClosed || sharedOpened) {
+        const rows = await games.entries(transaction);
+        if (sharedClosed) games.track(transaction, rows, shared.data, shared.startedAt, observedAt);
+        if (sharedOpened) games.track(transaction, rows, open.sharedGame.data, observedAt, observedAt);
+      }
       saveClosed(transaction, closed, observedAt, jamEndedAt);
       if (receipt) transaction.create(receipt, { at: jamInvite.at });
       if (messageReceipt && !counted) writeMessage(transaction, messageReceipt, jamInvite);

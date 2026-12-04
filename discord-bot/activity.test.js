@@ -27,7 +27,7 @@ test('interpreta las presencias visibles y distingue coincidencia, cámara y tra
 
   second.voice = { ...second.voice, channelId: 'otro' };
   second.track = null;
-  second.game = { ...second.game, applicationId: 'different' };
+  second.game = { ...second.game, name: 'Otro juego', applicationId: 'different' };
   const after = collectActivity([first, second]);
   assert.equal(after.matchingTracks, false);
   assert.equal(after.sessions.call, undefined);

@@ -10,6 +10,7 @@ const { activityStore } = require('./store');
 const { activityTypes, settingsStore } = require('./settings');
 const { community, commands: communityCommands } = require('./community');
 const { dashboard } = require('./dashboard');
+const { catalog, gameKey, classifyGame } = require('./game-catalog');
 
 function required(name) {
   const value = process.env[name]?.trim();
@@ -33,6 +34,7 @@ const app = initializeApp({
 const databaseId = process.env.FIRESTORE_DATABASE_ID?.trim();
 const db = databaseId ? getFirestore(app, databaseId) : getFirestore(app);
 const store = activityStore(db, guildId);
+const games = catalog(db);
 const settings = settingsStore(db, guildId, channelId);
 const extras = community(db, guildId, settings);
 const memberEvents = process.env.NYAPPY_MEMBER_EVENTS === 'true';
@@ -48,13 +50,19 @@ const commands = [
   new SlashCommandBuilder().setName('resumen').setDescription('Consulta su actividad registrada en Nuestro Día'),
   new SlashCommandBuilder().setName('jam').setDescription('Administra la Jam en curso')
     .addSubcommand((command) => command.setName('terminar').setDescription('Termina el registro de la Jam')),
-  new SlashCommandBuilder().setName('juego').setDescription('Confirma que están jugando juntos')
+  new SlashCommandBuilder().setName('juego').setDescription('Registra los juegos compartidos en Nuestro Día')
     .addSubcommand((command) => command.setName('confirmar').setDescription('Empieza a contar el juego compartido'))
-    .addSubcommand((command) => command.setName('terminar').setDescription('Termina el juego compartido')),
+    .addSubcommand((command) => command.setName('terminar').setDescription('Termina el juego compartido'))
+    .addSubcommand((command) => command.setName('modo').setDescription('Indica el modo del juego actual')
+      .addStringOption((option) => option.setName('tipo').setDescription('Modo que están jugando').setRequired(true)
+        .addChoices({ name: 'Campaña', value: 'campaign' }, { name: 'Multijugador', value: 'multiplayer' }, { name: 'Detectar automáticamente', value: 'auto' })))
+    .addSubcommand((command) => command.setName('completar').setDescription('Marca la campaña como terminada y avisa para puntuar')
+      .addStringOption((option) => option.setName('titulo').setDescription('Título si ya cerraron el juego').setMaxLength(120))),
 ];
 const heartbeatMs = 30_000;
 let jam = null;
 let confirmedGame;
+let gameMode;
 let jamTimer;
 let guild;
 let connected = false;
@@ -91,15 +99,19 @@ function snapshot() {
   return { ...activity, sessions, available: true, jamEnabled: enabled.jam };
 }
 
-function withSharedSessions(sessions, jamActive, game) {
+function withSharedSessions(sessions, jamActive, game, mode = gameMode) {
   const result = { ...sessions };
+  if (mode && result.sharedGame && gameKey(result.sharedGame.name) === mode.key) {
+    result.sharedGame = { ...result.sharedGame, mode: mode.value };
+  }
   if (jamActive) result.jam = { type: 'jam', participants: userIds };
-  if (game) result.confirmedGame = { ...game, type: 'confirmedGame' };
+  if (game) result.confirmedGame = { ...(result.sharedGame ?? game), type: 'confirmedGame' };
   return result;
 }
 
 function currentGame(sessions) {
-  return isDeepStrictEqual(sessions.sharedGame, confirmedGame) ? confirmedGame : undefined;
+  const shared = sessions.sharedGame;
+  return shared && confirmedGame && gameKey(shared.name) === gameKey(confirmedGame.name) ? shared : undefined;
 }
 
 function scheduleJamCheck() {
@@ -117,6 +129,7 @@ async function observe({ sessions, matchingTracks, jamEnabled }, at) {
   await store.sync(withSharedSessions(sessions, activeJam, game), at, { jamEndedAt });
   jam = activeJam;
   confirmedGame = game;
+  if (gameMode && gameKey(sessions.sharedGame?.name) !== gameMode.key) gameMode = undefined;
   scheduleJamCheck();
 }
 
@@ -165,7 +178,47 @@ async function handleInteraction(interaction) {
     return interaction.editReply('Terminé de contar el tiempo de la Jam.');
   }
 
-  const confirming = interaction.options.getSubcommand() === 'confirmar';
+  const subcommand = interaction.options.getSubcommand();
+  const sharedGame = sessions.sharedGame;
+  if (subcommand === 'modo') {
+    if (!sharedGame) return interaction.editReply('Discord todavía no muestra el mismo juego para ambos.');
+    const game = classifyGame(sharedGame.name);
+    if (game.multiplayerOnly) return interaction.editReply('Este juego se registra como multijugador.');
+    const value = interaction.options.getString('tipo', true);
+    const mode = value === 'auto' ? null : { key: game.key, value };
+    await store.sync(withSharedSessions(sessions, jam, currentGame(sessions), mode), at);
+    gameMode = mode;
+    return interaction.editReply(value === 'auto' ? 'Volví a detectar el modo desde Discord.'
+      : `Desde ahora registraré este juego como ${value === 'campaign' ? 'campaña' : 'multijugador'}.`);
+  }
+
+  if (subcommand === 'completar') {
+    const title = interaction.options.getString('titulo')?.trim();
+    if (!sharedGame && !title) return interaction.editReply('Indica el título de la campaña en la opción titulo.');
+    if (title && !gameKey(title)) return interaction.editReply('Escribe el nombre del juego.');
+    const target = title ? { name: title } : sharedGame;
+    const isCurrent = Boolean(sharedGame && gameKey(target.name) === gameKey(sharedGame.name));
+    const result = await games.finish(isCurrent ? sharedGame : target, at, isCurrent);
+    if (result.multiplayerOnly) return interaction.editReply('Este juego se queda En curso porque es multijugador.');
+    if (result.alreadyDone) return interaction.editReply('Este juego ya está marcado como Terminado.');
+    if (result.notFound) return interaction.editReply('No encontré ese título en el catálogo. Escribe su nombre tal como aparece ahí.');
+    const link = new URL('https://garyquinn08.github.io/nuestro-dia/');
+    link.searchParams.set('juego', result.id);
+    // The in-app notice is already saved, even if a recipient has direct messages disabled.
+    void Promise.allSettled(userIds.map(async (id) => {
+      // A configured participant might not have joined the server yet.
+      await guild.members.fetch(id);
+      await client.users.send(id, {
+        content: `Marqué «${result.title}» como terminado en Nuestro Día. Ya pueden puntuarlo.
+${link.href}`,
+        allowedMentions: { parse: [] },
+      });
+    }));
+    return interaction.editReply(`Marqué «${result.title}» como terminado y guardé el aviso para puntuar.
+${link.href}`);
+  }
+
+  const confirming = subcommand === 'confirmar';
   const game = confirming ? sessions.sharedGame : undefined;
   if (confirming && !game) return interaction.editReply('Discord todavía no muestra el mismo juego para ambos.');
   if (!confirming && !confirmedGame) return interaction.editReply('Ahora mismo no hay un juego confirmado.');
@@ -287,7 +340,13 @@ async function main() {
   process.once('SIGTERM', () => void stop(Date.now()));
   process.once('SIGINT', () => void stop(Date.now()));
   try {
-    for (const command of [...commands, ...communityCommands]) await guild.commands.create(command.toJSON());
+    const registered = await guild.commands.fetch();
+    for (const command of [...commands, ...communityCommands]) {
+      const data = command.toJSON();
+      if (!registered.find((existing) => existing.name === data.name && existing.equals(data))) {
+        await guild.commands.create(data);
+      }
+    }
     connected = client.isReady() && guild.available;
     tracking = true;
     const initial = snapshot();

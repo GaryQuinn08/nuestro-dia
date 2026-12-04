@@ -47,3 +47,13 @@ El panel se ejecuta junto a Nyappy. Puedes encender o apagar los registros, camb
 5. Ejecuta `npm start` y abre la dirección de `DASHBOARD_ORIGIN`. Si ejecutas Nyappy sin panel web, deja esa variable sin configurar.
 
 Los comandos adicionales se instalan en el servidor al arrancar Nyappy. Si activas los niveles, `/nivel` muestra el progreso personal y `/ranking` los cinco mejores niveles del servidor. El XP se calcula con mensajes de miembros humanos en canales visibles para el bot. `/abrazo` y `/dado` pertenecen al módulo de diversión. `/respuesta nombre` muestra uno de los textos definidos en el panel.
+
+## Juegos en el catálogo y Nuestro Wrapped
+
+Para sincronizar con la web, el bot debe usar la base de Firestore que usa Nuestro Día. Una instancia conectada a un emulador solo actualiza datos locales.
+
+Cuando Discord muestra el mismo juego para las dos cuentas, Nyappy busca el título en el catálogo y lo agrega si hace falta. Queda **En curso**. Las horas se guardan al terminar la coincidencia o al cambiar de modo. Cada minuto de coincidencia se cuenta una sola vez. La coincidencia de actividad indica que abrieron el mismo juego, aunque Discord puede no mostrar si están en la misma partida.
+
+Fortnite, Overwatch, Marvel Rivals y otros títulos de solo multijugador reconocidos se cuentan como multijugador y se mantienen **En curso**. En otros juegos, Nyappy usa las etiquetas de modo que publica Discord cuando son claras para ambos. Si el juego oculta el modo, pueden usar `/juego modo` para indicar **Campaña** o **Multijugador** desde ese momento. El resto se guarda como **Modo sin identificar**. Wrapped muestra el tiempo por título y modo de cada año calendario en Ciudad de México.
+
+Discord no facilita una señal universal de fin de campaña. Usen `/juego completar` mientras ambos muestran el juego o indiquen su título del catálogo después de cerrarlo. Nyappy marca el juego **Terminado**, crea un aviso para puntuar en Nuestro Día e intenta enviar un mensaje directo a cada participante que ya pertenezca al servidor.

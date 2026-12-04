@@ -144,7 +144,7 @@ const firebaseConfig = {
     polls: { item: 'una votación', tab: 'nosotros', sub: 'votos' },
     letters: { item: 'una cartita', tab: 'nosotros', sub: 'cartas' }
   };
-  var ACTIVITY_VERBS = { created: 'agregó', updated: 'actualizó', deleted: 'eliminó', completed: 'completó', reopened: 'reabrió' };
+  var ACTIVITY_VERBS = { rate: 'completó', created: 'agregó', updated: 'actualizó', deleted: 'eliminó', completed: 'completó', reopened: 'reabrió' };
   var activityItems = [], activityRead = new Set(), activityReady = false, activityError = false;
   var activityDate = new Intl.DateTimeFormat('es-MX', { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -171,6 +171,10 @@ const firebaseConfig = {
   }
 
   function activityText(item) {
+    if (item.action === 'rate') {
+      return item.title ? 'Nyappy marcó «' + item.title + '» como terminado. Ya pueden puntuarlo.'
+        : 'Una campaña está lista para puntuar.';
+    }
     var sender = cleanActivityName(item.actorName) || 'Tu pareja';
     var verb = item.section === 'letters' && item.action === 'created' ? 'envió' : ACTIVITY_VERBS[item.action];
     return sender + ' ' + verb + ' ' + ACTIVITY_SECTIONS[item.section].item + '.';
@@ -204,7 +208,8 @@ const firebaseConfig = {
       var date = item.at?.toDate?.();
       return h('li', {}, h('button', { type: 'button', onclick: function () {
         setActivityOpen(false);
-        goTo(route.tab, route.sub);
+        if (item.watchId) openGameForRating(item.watchId);
+        else goTo(route.tab, route.sub);
       } }, h('span', { text: activityText(item) }),
         date ? h('time', { datetime: date.toISOString(), text: activityDate.format(date) }) : null));
     });
@@ -245,14 +250,14 @@ const firebaseConfig = {
     var first = items[0], route = ACTIVITY_SECTIONS[first.section];
     var message = items.length === 1 ? activityText(first) : 'Tienes ' + items.length + ' avisos nuevos en Nuestro Día.';
     if (!document.hidden) { toast(message); return; }
-    if (pushConfig && pushDevice?.uid === S.uid) return;
+    if (pushConfig && pushDevice?.uid === S.uid && first.action !== 'rate') return;
     if (!('Notification' in window) || Notification.permission !== 'granted' || !('serviceWorker' in navigator)) return;
     var uid = S.uid;
     navigator.serviceWorker.getRegistration().then(function (registration) {
       if (!registration || S.uid !== uid) return;
       return registration.showNotification('Nuestro Día', {
         body: message, icon: 'icons/icon-192.png', badge: 'icons/badge-96.png',
-        tag: 'actividad-' + first.id, data: { tab: route.tab, sub: route.sub || '' }
+        tag: 'actividad-' + first.id, data: { tab: route.tab, sub: route.sub || '', game: first.watchId || '' }
       });
     }).catch(function () {});
   }
@@ -451,15 +456,40 @@ const firebaseConfig = {
     if (t) t.click();
     if (sub) { var c = $('.chip[data-sub="' + sub + '"]'); if (c) c.click(); }
   }
+  var gameToRate = null;
+
+  function focusGameForRating() {
+    if (!gameToRate) return;
+    var target = document.getElementById('watch-item-' + gameToRate);
+    if (target) {
+      gameToRate = null;
+      target.scrollIntoView({ block: 'start' });
+      target.focus({ preventScroll: true });
+    }
+  }
+
+  function openGameForRating(id) {
+    if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(id)) return;
+    gameToRate = id;
+    S.wkf = 'juego';
+    S.wf = 'all';
+    goTo('ver');
+    renderWatch();
+  }
+
   function setupDeepLink() {
     try {
       var q = new URLSearchParams(location.search);
-      if (q.get('tab')) goTo(q.get('tab'), q.get('sub'));
+      if (q.get('juego')) openGameForRating(q.get('juego'));
+      else if (q.get('tab')) goTo(q.get('tab'), q.get('sub'));
       if (q.get('wrapped') && wrappedRange().visible && wrappedRange().ready) setTimeout(openWrapped, 1200);
     } catch (e) {}
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('message', function (ev) {
-        if (ev.data && ev.data.type === 'nd-goto') goTo(ev.data.tab, ev.data.sub);
+        if (ev.data && ev.data.type === 'nd-goto') {
+          if (ev.data.game) openGameForRating(ev.data.game);
+          else goTo(ev.data.tab, ev.data.sub);
+        }
       });
     }
   }
@@ -1127,7 +1157,7 @@ const firebaseConfig = {
         );
       };
 
-      return h(tag || 'li', { class: 'w' },
+      return h(tag || 'li', { class: 'w', id: 'watch-item-' + w.id, tabindex: '-1' },
         h('div', { class: 'w-top' },
           w.cover ? h('img', { class: 'w-cover', src: w.cover, alt: w.title }) : h('div', { class: 'w-cover-empty', text: KINDS[w.kind] || 'Título' }),
           h('div', {},
@@ -1165,8 +1195,10 @@ const firebaseConfig = {
       if (!w.saga) { ul.append(buildItem(w)); return; }
       if (placed[w.saga]) return;
       placed[w.saga] = true;
+      if (gameToRate && sagas[w.saga].some(function (item) { return item.id === gameToRate; })) S.sagaOpen[w.saga] = true;
       ul.append(buildSaga(w.saga, sagas[w.saga], buildItem));
     });
+    if (S.tab === 'ver' && S.uid) focusGameForRating();
   }
 
   /* ---------- Sagas: agrupar y ordenar (por cola o arrastrando) ---------- */
@@ -1670,6 +1702,28 @@ const firebaseConfig = {
     return WRAPPED_SAFE_TITLES.has(title) && (WRAPPED_SAFE_NOTES.has(note) || WRAPPED_SAFE_TITLES.has(note));
   }
 
+  function formatPlaytime(ms) {
+    var minutes = Math.floor(ms / 60000);
+    if (!minutes) return 'Menos de 1 min';
+    return minutes >= 60 ? Math.floor(minutes / 60) + ' h' + (minutes % 60 ? ' ' + minutes % 60 + ' min' : '') : minutes + ' min';
+  }
+
+  function playedGames(year) {
+    return S.watch.filter(function (w) { return w.kind === 'juego'; }).map(function (w) {
+      var modes = w.discordPlaytime?.[year] || {};
+      var valid = function (value) { return Number.isFinite(value) && value > 0 ? value : 0; };
+      var campaign = valid(modes.campaign), multiplayer = valid(modes.multiplayer), unknown = valid(modes.unknown);
+      var breakdown = [
+        campaign ? 'Campaña ' + formatPlaytime(campaign) : '',
+        multiplayer ? 'Multijugador ' + formatPlaytime(multiplayer) : '',
+        unknown ? 'Modo sin identificar ' + formatPlaytime(unknown) : ''
+      ].filter(Boolean).join(' · ');
+      return { title: w.title, time: campaign + multiplayer + unknown, breakdown: breakdown };
+    }).filter(function (game) { return game.time > 0; }).sort(function (a, b) {
+      return b.time - a.time || a.title.localeCompare(b.title);
+    });
+  }
+
   function wrappedSlides() {
     var r = wrappedRange();
     var events = S.events.filter(function (e) { return inISO(e.date, r) && safeWrappedActivity(e); })
@@ -1731,6 +1785,17 @@ const firebaseConfig = {
       slides.push({ tone: 'amber', kicker: 'Planes', big: String(plansDone), sub: pl(plansDone, 'plan hecho', 'planes hechos') + ' en pareja.' });
     }
 
+    var games = playedGames(r.y);
+    var playtime = games.reduce(function (sum, game) { return sum + game.time; }, 0);
+    for (var offset = 0; offset < games.length; offset += 5) {
+      var page = games.slice(offset, offset + 5);
+      slides.push({
+        type: 'games', tone: 'sky', kicker: 'Videojuegos',
+        big: formatPlaytime(playtime), sub: 'Tiempo en que Discord mostró el mismo juego para ambos',
+        games: page, extra: page.map(function (game) { return game.title + ' · ' + formatPlaytime(game.time) + ' · ' + game.breakdown; })
+      });
+    }
+
     var featured = rated.map(function (x) { return x.w; }).concat(seen);
     var covers = Array.from(new Set(featured.map(function (w) { return w.cover; }).filter(Boolean))).slice(0, 3);
     var top = kinds.length ? kinds.filter(function (kind) { return kind.count === kinds[0].count; }) : [];
@@ -1790,6 +1855,14 @@ const firebaseConfig = {
       return kids;
     }
 
+    if (sl.type === 'games') {
+      kids.push(h('h2', { class: 'wr-stat' }, h('strong', { text: sl.big }), h('span', { text: sl.sub })),
+        renderWrappedList('Juegos del año', sl.games.map(function (game) {
+          return h('li', {}, h('div', {}, h('strong', { text: game.title }), h('small', { text: game.breakdown })),
+            h('span', { text: formatPlaytime(game.time) }));
+        })));
+      return kids;
+    }
     if (sl.type === 'activities' || sl.type === 'catalog') {
       kids.push(h('h2', { class: 'wr-stat' }, h('strong', { text: sl.big }), h('span', { text: sl.sub })));
       if (sl.type === 'activities') {
@@ -2068,7 +2141,8 @@ const firebaseConfig = {
       ctx.font = 'italic 400 64px ' + serif;
       var subLines = wrapText(ctx, sl.sub, W - 200);
       var covH = imgs.length ? (imgs.length === 1 ? 560 : imgs.length <= 3 ? 400 : 300) + 40 : 0;
-      var extras = (sl.extra || []).filter(Boolean);
+      ctx.font = '400 44px ' + sans;
+      var extras = (sl.extra || []).filter(Boolean).flatMap(function (line) { return wrapText(ctx, line, W - 140); });
       var total = 50 + 60 + bigLines.length * big * 1.05 + 40 + subLines.length * 78 + covH + extras.length * 62;
       var y = Math.max(220, (H - total) / 2);
 

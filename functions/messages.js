@@ -12,6 +12,19 @@ const sections = {
 const verbs = { created: 'agregó', updated: 'actualizó', deleted: 'eliminó', completed: 'completó', reopened: 'reabrió' };
 
 function buildActivityNotice(item, id) {
+  if (item?.actorUid === 'nyappy' && item.section === 'watch' && item.action === 'rate' &&
+      typeof id === 'string' && id && typeof item.watchId === 'string' && item.watchId) {
+    return {
+      title: 'Nuestro Día',
+      body: typeof item.title === 'string' && item.title
+        ? `Nyappy marcó «${item.title}» como terminado. Ya pueden puntuarlo.`
+        : 'Una campaña está lista para puntuar.',
+      tab: 'ver',
+      sub: '',
+      game: item.watchId,
+      tag: `actividad-${id}`,
+    };
+  }
   if (!item || typeof item.actorUid !== 'string' || !item.actorUid || typeof id !== 'string' || !id ||
       !Object.hasOwn(sections, item.section) || !Object.hasOwn(verbs, item.action)) return null;
   const section = sections[item.section];

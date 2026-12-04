@@ -1,4 +1,5 @@
 const { ActivityType } = require('discord.js');
+const { classifyGame, displayedMode, combinedMode } = require('./game-catalog');
 
 const JAM_JOIN_MS = 60_000;
 const JAM_SWITCH_MS = 6000;
@@ -16,7 +17,7 @@ function presenceActivities(presence) {
       trackId: spotify.syncId || null,
       playbackStartedAt: spotify.timestamps?.start?.getTime() ?? null,
     } : null,
-    game: game ? { name: game.name, applicationId: game.applicationId || null } : null,
+    game: game ? { name: game.name, applicationId: game.applicationId || null, mode: displayedMode(game, classifyGame(game.name)) } : null,
   };
 }
 
@@ -50,12 +51,11 @@ function collectActivity(people) {
 
   // Matching Discord game activities are evidence of overlap, not a shared game lobby.
   if (first.game && second.game) {
-    const firstId = first.game.applicationId;
-    const secondId = second.game.applicationId;
-    const sameGame = firstId && secondId ? firstId === secondId
-      : first.game.name.toLowerCase() === second.game.name.toLowerCase();
+    const firstKey = classifyGame(first.game.name).key;
+    const secondKey = classifyGame(second.game.name).key;
+    const sameGame = Boolean(firstKey && firstKey === secondKey);
     if (sameGame) {
-      sessions.sharedGame = { type: 'sharedGame', participants, ...first.game };
+      sessions.sharedGame = { type: 'sharedGame', participants, ...first.game, mode: combinedMode(first.game, second.game) };
     }
   }
   return { sessions, matchingTracks: sameTrack(first.track, second.track) };
