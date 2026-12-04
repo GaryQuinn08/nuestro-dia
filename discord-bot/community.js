@@ -3,6 +3,7 @@ const { MessageFlags, SlashCommandBuilder } = require('discord.js');
 const { canAssign, canWelcome } = require('./settings');
 
 const commands = [
+  new SlashCommandBuilder().setName('ayuda').setDescription('Muestra los comandos de Nyappy'),
   new SlashCommandBuilder().setName('nivel').setDescription('Consulta tu nivel en este servidor'),
   new SlashCommandBuilder().setName('ranking').setDescription('Consulta los cinco niveles más altos del servidor'),
   new SlashCommandBuilder().setName('abrazo').setDescription('Manda un abrazo')
@@ -11,6 +12,21 @@ const commands = [
   new SlashCommandBuilder().setName('respuesta').setDescription('Muestra una respuesta creada en el panel de Nyappy')
     .addStringOption((option) => option.setName('nombre').setDescription('Nombre de la respuesta').setRequired(true).setAutocomplete(true)),
 ];
+
+const help = [
+  '**Actividad de Nuestro Día** · para los dos participantes configurados',
+  '`/resumen` — Consulta la actividad registrada.',
+  '`/jam terminar` — Termina el registro de la Jam.',
+  '`/juego confirmar` — Empieza a contar el juego compartido.',
+  '`/juego terminar` — Termina el registro del juego compartido.',
+  '`/juego modo` — Indica si están jugando campaña o multijugador.',
+  '`/juego ver` — Registra el juego que uno le transmite al otro.',
+  '`/juego dejar-de-ver` — Termina el registro del juego visto por transmisión.',
+  '`/juego completar` — Marca la campaña como terminada y avisa para puntuar.',
+  '',
+  '**Comunidad** · según los módulos activos',
+  ...commands.map(({ name, description }) => `\u0060/${name}\u0060 — ${description}.`),
+].join('\n');
 
 const xpCooldown = 60_000;
 const xpPerMessage = 10;
@@ -54,6 +70,7 @@ function community(db, guildId, settings) {
     const name = event.commandName;
     const reply = (content) => event.reply({ content, allowedMentions: { parse: [] } });
     const privateReply = (content) => event.reply({ content, flags: MessageFlags.Ephemeral });
+    if (name === 'ayuda') return privateReply(help);
     if (name === 'respuesta') {
       const key = event.options.getString('nombre', true).toLowerCase();
       const response = replies.find(({ name }) => name === key);
