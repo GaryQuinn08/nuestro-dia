@@ -3,7 +3,7 @@ const {
   Client, Events, GatewayIntentBits,
   MessageFlags, SlashCommandBuilder,
 } = require('discord.js');
-const { initializeApp, applicationDefault } = require('firebase-admin/app');
+const { initializeApp, applicationDefault, cert } = require('firebase-admin/app');
 const { getFirestore } = require('firebase-admin/firestore');
 const { collectActivity, presenceActivities, viewingActivity, containsSpotifyLink, startJam, nextJam } = require('./activity');
 const { activityStore } = require('./store');
@@ -19,6 +19,25 @@ function required(name) {
   return value;
 }
 
+function firebaseCredential(projectId) {
+  const raw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+  if (!raw) return applicationDefault();
+  let account;
+  try {
+    account = JSON.parse(raw);
+  } catch {
+    throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON debe contener un archivo JSON de cuenta de servicio.');
+  }
+  if (account?.type !== 'service_account' || account.project_id !== projectId) {
+    throw new Error('La cuenta de servicio de Firebase debe pertenecer a FIREBASE_PROJECT_ID.');
+  }
+  try {
+    return cert(account);
+  } catch {
+    throw new Error('La clave de la cuenta de servicio de Firebase no es válida.');
+  }
+}
+
 const token = required('DISCORD_BOT_TOKEN');
 const guildId = required('DISCORD_GUILD_ID');
 const channelId = required('DISCORD_CHAT_CHANNEL_ID');
@@ -28,10 +47,8 @@ if (userIds.length !== 2 || new Set(userIds).size !== 2 ||
   throw new Error('Configura el ID del servidor, el ID del chat y dos IDs de usuario distintos.');
 }
 
-const app = initializeApp({
-  credential: applicationDefault(),
-  projectId: required('FIREBASE_PROJECT_ID'),
-});
+const projectId = required('FIREBASE_PROJECT_ID');
+const app = initializeApp({ credential: firebaseCredential(projectId), projectId });
 const databaseId = process.env.FIRESTORE_DATABASE_ID?.trim();
 const db = databaseId ? getFirestore(app, databaseId) : getFirestore(app);
 const store = activityStore(db, guildId);
