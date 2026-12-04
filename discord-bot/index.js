@@ -11,6 +11,7 @@ const { activityTypes, settingsStore } = require('./settings');
 const { community, commands: communityCommands } = require('./community');
 const { dashboard } = require('./dashboard');
 const { catalog, gameKey, classifyGame } = require('./game-catalog');
+const { viewingPrompts, isViewingButton } = require('./view-prompts');
 
 function required(name) {
   const value = process.env[name]?.trim();
@@ -87,6 +88,14 @@ function report(error) {
   }
 }
 
+const prompts = viewingPrompts({
+  report,
+  async send(id, message) {
+    const channel = await guild.channels.fetch(id);
+    if (channel?.isSendable()) return channel.send(message);
+  },
+});
+
 function enqueue(work) {
   const result = queue.then(work);
   queue = result.catch(report);
@@ -145,6 +154,7 @@ async function observe({ sessions, sharedStreams, matchingTracks, jamEnabled }, 
   confirmedGame = game;
   if (gameMode && gameKey(sessions.sharedGame?.name) !== gameMode.key) gameMode = undefined;
   scheduleJamCheck();
+  await prompts.update(sharedStreams, settings.current().jamChannelId, Boolean(view), at);
 }
 
 function observeSoon() {
@@ -157,6 +167,22 @@ function observeSoon() {
 function duration(ms = 0) {
   const minutes = Math.floor(ms / 60_000);
   return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}
+
+async function startViewing(sessions, streams, selection, at) {
+  const view = viewingActivity(streams, selection, userIds);
+  await store.sync(withSharedSessions(sessions, jam, currentGame(sessions), gameMode, view), at);
+  viewing = selection;
+  return view;
+}
+
+async function handleViewButton(interaction) {
+  const at = Date.now();
+  const { sessions, sharedStreams } = snapshot();
+  const view = viewingActivity(sharedStreams, viewing, userIds);
+  const reply = await prompts.respond(interaction.customId, sharedStreams, settings.current().jamChannelId,
+    Boolean(view), (selection) => startViewing(sessions, sharedStreams, selection, at), at);
+  return interaction.editReply(reply);
 }
 
 async function handleInteraction(interaction) {
@@ -220,9 +246,8 @@ async function handleInteraction(interaction) {
     if (!gameKey(name)) return interaction.editReply('Discord no muestra el título. Escribe el nombre del juego en titulo.');
     const selection = { streamerId: chosen.id, channelId: chosen.channelId, name,
       automaticTitle: !title, mode: interaction.options.getString('modo') };
-    const next = viewingActivity(sharedStreams, selection, userIds);
-    await store.sync(withSharedSessions(sessions, jam, currentGame(sessions), gameMode, next), at);
-    viewing = selection;
+    const next = await startViewing(sessions, sharedStreams, selection, at);
+    await prompts.update(sharedStreams, settings.current().jamChannelId, true, at);
     return interaction.editReply(`Empecé a registrar «${next.name}» como visto juntos por transmisión.`);
   }
 
@@ -320,7 +345,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
     }
     return;
   }
-  if (!interaction.isChatInputCommand() || !commands.some(({ name }) => name === interaction.commandName)) return;
+  const viewButton = interaction.isButton() && isViewingButton(interaction.customId);
+  if (!viewButton && (!interaction.isChatInputCommand() || !commands.some(({ name }) => name === interaction.commandName))) return;
   try {
     if (!userIds.includes(interaction.user.id)) {
       await interaction.reply({ content: 'Este registro es para los dos participantes configurados.', flags: MessageFlags.Ephemeral });
@@ -331,7 +357,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       return;
     }
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-    await enqueue(() => handleInteraction(interaction));
+    await enqueue(() => viewButton ? handleViewButton(interaction) : handleInteraction(interaction));
   } catch (error) {
     if (interaction.deferred) {
       await interaction.editReply('No pude completar la operación. Inténtalo de nuevo.').catch(report);
@@ -366,6 +392,7 @@ async function stop(at) {
   clearTimeout(jamTimer);
   await enqueue(async () => {
     await store.sync({}, at, { release: true });
+    await prompts.close('Nyappy se desconectó.');
   }).catch(() => { process.exitCode = 1; });
   client.destroy();
 }
