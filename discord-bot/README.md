@@ -65,3 +65,17 @@ Mientras estén en el mismo canal de voz y uno transmita, usen `/juego ver`. Nya
 El registro termina al apagar Go Live, al dejar de compartir el canal o con `/juego dejar-de-ver`. Si aceptaron el título detectado, también termina cuando cambia la actividad de juego del transmisor. Wrapped distingue lo jugado de lo visto y cuenta una sola vez el tiempo cuando ambos también tienen el juego abierto. Pueden usar `/juego completar` para cerrar la campaña que están viendo y avisar para puntuar.
 
 Si Discord muestra el título mientras ambos están en el mismo canal de voz y solo uno transmite, Nyappy pregunta con botones **Sí** y **No** en el chat configurado para Jams. Cualquiera de los dos puede responder. **Sí** empieza a contar en ese momento. **No** descarta la sugerencia hasta que cambie la transmisión. La pregunta caduca en cinco minutos. Si el bot no puede escribir en el chat o Discord oculta el juego, sigue disponible `/juego ver`.
+
+## Alojamiento en Altare Always Free
+
+En [Altare Apps](https://docs.altare.gg/apps), selecciona **Always Free**, usa una sola instancia y configura el repositorio público `GaryQuinn08/nuestro-dia`. La carpeta de la app es `discord-bot`, el entorno es Node.js 22, el comando de instalación es `npm ci --omit=dev` y el de inicio es `npm start`. Evita vistas previas que arranquen otra copia del bot. Altare asigna `PORT` y una dirección HTTPS.
+
+Configura las siguientes variables de **producción** en **Deployments → Settings** de Altare:
+
+- `FIREBASE_PROJECT_ID=citas-e16ea`, con la base predeterminada que usa la web de Nuestro Día.
+- `DASHBOARD_HOST=0.0.0.0` y `DASHBOARD_ORIGIN=https://nyappy-panel.rea-de-traba-1612.chatgpt.site`. En Discord conserva la redirección de ese origen seguida por `/auth/discord/callback`.
+- `DISCORD_GUILD_ID`, `DISCORD_CHAT_CHANNEL_ID` y `DISCORD_USER_IDS`. Activa `NYAPPY_MEMBER_EVENTS=true` si ya habilitaste las bienvenidas.
+- `DISCORD_BOT_TOKEN`, `DISCORD_CLIENT_SECRET` y un `DASHBOARD_SESSION_SECRET` aleatorio. Guárdalos en Altare como variables privadas de producción.
+- `FIREBASE_SERVICE_ACCOUNT_JSON` con el contenido completo de la clave JSON de una cuenta de servicio del proyecto **citas-e16ea**. Usa una cuenta dedicada con el rol **Cloud Datastore User**. Guarda la clave solo en las variables de producción de Altare.
+
+Antes de arrancar la instancia en la nube, detén la instancia local. Verifica que el servicio HTTPS responda y que `/api/settings` devuelva **401** para visitantes sin sesión. Actualiza `NYAPPY_UPSTREAM` en el sitio público con la URL HTTPS asignada por Altare y vuelve a publicarlo. Desde el sitio, verifica el inicio de sesión con Discord. Las sesiones del emulador local se conservan aparte de la base real.
