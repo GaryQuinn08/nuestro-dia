@@ -91,7 +91,10 @@ function catalog(db) {
     const increments = Object.fromEntries(Object.entries(byYear(start, end)).map(([year, ms]) => [
       year, { [mode]: FieldValue.increment(ms) },
     ]));
-    if (Object.keys(increments).length) patch.discordPlaytime = increments;
+    if (Object.keys(increments).length) {
+      const field = game.type === 'viewedGame' ? 'discordWatchtime' : 'discordPlaytime';
+      patch[field] = increments;
+    }
     if (Object.keys(patch).length) transaction.set(ref, patch, { merge: true });
   }
 

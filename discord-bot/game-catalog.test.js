@@ -6,7 +6,7 @@ const { initializeApp, deleteApp } = require('firebase-admin/app');
 const { getFirestore } = require('firebase-admin/firestore');
 const { activityStore } = require('./store');
 const { catalog, classifyGame, byYear } = require('./game-catalog');
-const { collectActivity, presenceActivities } = require('./activity');
+const { collectActivity, presenceActivities, viewingActivity } = require('./activity');
 const { buildActivityNotice } = require('../functions/messages');
 
 function game(name, details, applicationId = 'game') {
@@ -27,6 +27,27 @@ test('distingue títulos y modos sin inferir que una campaña terminó', () => {
   assert.equal(collectActivity(players).sessions.sharedGame, undefined);
 });
 
+test('registra la transmisión en el canal compartido y para si se separan o cambia el juego detectado', () => {
+  const players = [
+    { id: 'a', voice: { channelId: 'voz', streaming: true }, game: game('Gears of War: E-Day', 'Campaign') },
+    { id: 'b', voice: { channelId: 'voz', streaming: false } },
+  ];
+  const selection = { streamerId: 'a', channelId: 'voz', name: 'Gears of War: E-Day', automaticTitle: true };
+  const participants = ['a', 'b'];
+  const current = () => collectActivity(players).sharedStreams;
+  assert.equal(viewingActivity(current(), selection, participants).mode, 'campaign');
+  assert.equal(viewingActivity(current(), { ...selection, streamerId: 'b' }, participants), null);
+  players[0].game = game('Otro juego');
+  assert.equal(viewingActivity(current(), selection, participants), null);
+  const manual = { ...selection, automaticTitle: false, mode: 'campaign' };
+  assert.equal(viewingActivity(current(), manual, participants).mode, 'campaign');
+  players[0].voice.streaming = false;
+  assert.equal(viewingActivity(current(), manual, participants), null);
+  players[0].voice.streaming = true;
+  players[1].voice.channelId = 'otra-voz';
+  assert.equal(viewingActivity(current(), manual, participants), null);
+});
+
 test('atribuye al año correcto las horas que cruzan la medianoche de Ciudad de México', () => {
   const midnight = Date.parse('2027-01-01T06:00:00Z');
   assert.deepEqual(byYear(midnight - 30_000, midnight + 90_000), { 2026: 30_000, 2027: 90_000 });
@@ -35,7 +56,7 @@ test('atribuye al año correcto las horas que cruzan la medianoche de Ciudad de 
 
 test('actualiza el catálogo sin duplicar partidas, conserva notas y genera un único aviso',
   { skip: !process.env.FIRESTORE_EMULATOR_HOST, timeout: 30_000 }, async (t) => {
-    const app = initializeApp({ projectId: 'demo-nyappy-catalog' }, 'catalog-test');
+    const app = initializeApp({ projectId: 'demo-nyappy-catalog-' + randomUUID().slice(0, 8) }, 'catalog-test');
     t.after(() => deleteApp(app));
     const db = getFirestore(app);
     const store = activityStore(db, randomUUID());
@@ -70,8 +91,16 @@ test('actualiza el catálogo sin duplicar partidas, conserva notas y genera un �
     assert.deepEqual(record.discordPlaytime[year], { campaign: 2000, multiplayer: 3000 });
     assert.equal((await unrelated.get()).data().status, 'por-ver');
 
-    await store.sync({ sharedGame: { ...sharedGame, name: 'Marvel Rivals', applicationId: 'rivals', mode: 'unknown' } }, start + 6000);
-    await store.sync({}, start + 8000, { release: true });
+    const viewedGame = { ...sharedGame, type: 'viewedGame', streamerId: 'a', channelId: 'voz' };
+    await store.sync({ sharedGame: { ...sharedGame, catalogTracked: false }, viewedGame }, start + 6000);
+    await store.sync({}, start + 9000);
+    const afterStream = (await existing.get()).data();
+    assert.deepEqual(afterStream.discordPlaytime[year], { campaign: 2000, multiplayer: 3000 });
+    assert.deepEqual(afterStream.discordWatchtime[year], { campaign: 3000 });
+    assert.equal(afterStream.status, 'terminado');
+
+    await store.sync({ sharedGame: { ...sharedGame, name: 'Marvel Rivals', applicationId: 'rivals', mode: 'unknown' } }, start + 9000);
+    await store.sync({}, start + 11_000, { release: true });
     const rivals = (await db.collection('watch').where('discordGameKey', '==', 'marvel rivals').get()).docs;
     assert.equal(rivals.length, 1);
     assert.equal(rivals[0].data().status, 'viendo');

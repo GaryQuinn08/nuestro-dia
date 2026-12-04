@@ -5,6 +5,11 @@ const { catalog } = require('./game-catalog');
 
 const LEASE_MS = 120_000;
 
+function isCatalogSession(session) {
+  return session.data.type === 'viewedGame' ||
+    (session.data.type === 'sharedGame' && session.data.catalogTracked !== false);
+}
+
 function activityStore(db, guildId) {
   const root = db.collection('discordActivity').doc(guildId);
   const live = root.collection('bot').doc('live');
@@ -38,9 +43,13 @@ function activityStore(db, guildId) {
         throw new Error('Ya hay otra instancia del bot para este servidor. Intenta de nuevo en dos minutos.');
       }
       if (prior) {
-        const shared = prior.open.sharedGame;
-        if (shared) games.track(transaction, await games.entries(transaction), shared.data, shared.startedAt, prior.lastSeenAt);
-        saveClosed(transaction, Object.values(prior.open), prior.lastSeenAt);
+        const closed = Object.values(prior.open);
+        const entries = closed.filter(isCatalogSession);
+        if (entries.length) {
+          const rows = await games.entries(transaction);
+          for (const session of entries) games.track(transaction, rows, session.data, session.startedAt, prior.lastSeenAt);
+        }
+        saveClosed(transaction, closed, prior.lastSeenAt);
       }
       transaction.set(live, { owner, open: {}, lastSeenAt: now, leaseUntil: now + LEASE_MS });
     });
@@ -66,13 +75,13 @@ function activityStore(db, guildId) {
         return [key, isDeepStrictEqual(session?.data, data)
           ? session : { id: randomUUID(), data, startedAt: observedAt }];
       }));
-      const shared = current.open.sharedGame;
-      const sharedClosed = closed.some((session) => session.data.type === 'sharedGame');
-      const sharedOpened = open.sharedGame && open.sharedGame.id !== shared?.id;
-      if (sharedClosed || sharedOpened) {
+      const catalogClosed = closed.filter(isCatalogSession);
+      const catalogOpened = Object.entries(open).filter(([key, session]) =>
+        session.id !== current.open[key]?.id && isCatalogSession(session)).map(([, session]) => session);
+      if (catalogClosed.length || catalogOpened.length) {
         const rows = await games.entries(transaction);
-        if (sharedClosed) games.track(transaction, rows, shared.data, shared.startedAt, observedAt);
-        if (sharedOpened) games.track(transaction, rows, open.sharedGame.data, observedAt, observedAt);
+        for (const session of catalogClosed) games.track(transaction, rows, session.data, session.startedAt, observedAt);
+        for (const session of catalogOpened) games.track(transaction, rows, session.data, observedAt, observedAt);
       }
       saveClosed(transaction, closed, observedAt, jamEndedAt);
       if (receipt) transaction.create(receipt, { at: jamInvite.at });

@@ -57,3 +57,9 @@ Cuando Discord muestra el mismo juego para las dos cuentas, Nyappy busca el tít
 Fortnite, Overwatch, Marvel Rivals y otros títulos de solo multijugador reconocidos se cuentan como multijugador y se mantienen **En curso**. En otros juegos, Nyappy usa las etiquetas de modo que publica Discord cuando son claras para ambos. Si el juego oculta el modo, pueden usar `/juego modo` para indicar **Campaña** o **Multijugador** desde ese momento. El resto se guarda como **Modo sin identificar**. Wrapped muestra el tiempo por título y modo de cada año calendario en Ciudad de México.
 
 Discord no facilita una señal universal de fin de campaña. Usen `/juego completar` mientras ambos muestran el juego o indiquen su título del catálogo después de cerrarlo. Nyappy marca el juego **Terminado**, crea un aviso para puntuar en Nuestro Día e intenta enviar un mensaje directo a cada participante que ya pertenezca al servidor.
+
+### Campañas vistas por Discord
+
+Mientras estén en el mismo canal de voz y uno transmita, usen `/juego ver`. Nyappy puede sugerir el juego que figura en la actividad de la persona que transmite. Indiquen `titulo` si comparten otra aplicación o Discord no muestra el juego, y `modo: Campaña` si quieren registrar ese modo. Si ambos transmiten, indiquen `transmite`.
+
+El registro termina al apagar Go Live, al dejar de compartir el canal o con `/juego dejar-de-ver`. Si aceptaron el título detectado, también termina cuando cambia la actividad de juego del transmisor. Wrapped distingue lo jugado de lo visto y cuenta una sola vez el tiempo cuando ambos también tienen el juego abierto. Pueden usar `/juego completar` para cerrar la campaña que están viendo y avisar para puntuar.

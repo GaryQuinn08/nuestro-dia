@@ -1708,17 +1708,29 @@ const firebaseConfig = {
     return minutes >= 60 ? Math.floor(minutes / 60) + ' h' + (minutes % 60 ? ' ' + minutes % 60 + ' min' : '') : minutes + ' min';
   }
 
-  function playedGames(year) {
+  function gameModeTimes(modes) {
+    modes = modes || {};
+    var labels = { campaign: 'Campaña', multiplayer: 'Multijugador', unknown: 'Modo sin identificar' };
+    var total = 0, parts = [];
+    Object.keys(labels).forEach(function (mode) {
+      var time = modes[mode];
+      if (Number.isFinite(time) && time > 0) {
+        total += time;
+        parts.push(labels[mode] + ' ' + formatPlaytime(time));
+      }
+    });
+    return { total: total, breakdown: parts.join(' · ') };
+  }
+
+  function wrappedGames(year) {
     return S.watch.filter(function (w) { return w.kind === 'juego'; }).map(function (w) {
-      var modes = w.discordPlaytime?.[year] || {};
-      var valid = function (value) { return Number.isFinite(value) && value > 0 ? value : 0; };
-      var campaign = valid(modes.campaign), multiplayer = valid(modes.multiplayer), unknown = valid(modes.unknown);
+      var played = gameModeTimes(w.discordPlaytime?.[year]);
+      var watched = gameModeTimes(w.discordWatchtime?.[year]);
       var breakdown = [
-        campaign ? 'Campaña ' + formatPlaytime(campaign) : '',
-        multiplayer ? 'Multijugador ' + formatPlaytime(multiplayer) : '',
-        unknown ? 'Modo sin identificar ' + formatPlaytime(unknown) : ''
-      ].filter(Boolean).join(' · ');
-      return { title: w.title, time: campaign + multiplayer + unknown, breakdown: breakdown };
+        played.total ? 'Jugado · ' + played.breakdown : '',
+        watched.total ? 'Visto por Discord · ' + watched.breakdown : ''
+      ].filter(Boolean);
+      return { title: w.title, time: played.total + watched.total, breakdown: breakdown };
     }).filter(function (game) { return game.time > 0; }).sort(function (a, b) {
       return b.time - a.time || a.title.localeCompare(b.title);
     });
@@ -1785,14 +1797,14 @@ const firebaseConfig = {
       slides.push({ tone: 'amber', kicker: 'Planes', big: String(plansDone), sub: pl(plansDone, 'plan hecho', 'planes hechos') + ' en pareja.' });
     }
 
-    var games = playedGames(r.y);
+    var games = wrappedGames(r.y);
     var playtime = games.reduce(function (sum, game) { return sum + game.time; }, 0);
     for (var offset = 0; offset < games.length; offset += 5) {
       var page = games.slice(offset, offset + 5);
       slides.push({
         type: 'games', tone: 'sky', kicker: 'Videojuegos',
-        big: formatPlaytime(playtime), sub: 'Tiempo en que Discord mostró el mismo juego para ambos',
-        games: page, extra: page.map(function (game) { return game.title + ' · ' + formatPlaytime(game.time) + ' · ' + game.breakdown; })
+        big: formatPlaytime(playtime), sub: 'Tiempo jugando o viendo juegos juntos por Discord',
+        games: page, extra: page.map(function (game) { return game.title + ' · ' + formatPlaytime(game.time) + ' · ' + game.breakdown.join(' / '); })
       });
     }
 
@@ -1858,7 +1870,7 @@ const firebaseConfig = {
     if (sl.type === 'games') {
       kids.push(h('h2', { class: 'wr-stat' }, h('strong', { text: sl.big }), h('span', { text: sl.sub })),
         renderWrappedList('Juegos del año', sl.games.map(function (game) {
-          return h('li', {}, h('div', {}, h('strong', { text: game.title }), h('small', { text: game.breakdown })),
+          return h('li', {}, h('div', {}, h('strong', { text: game.title }), game.breakdown.map(function (line) { return h('small', { text: line }); })),
             h('span', { text: formatPlaytime(game.time) }));
         })));
       return kids;

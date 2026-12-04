@@ -1,5 +1,5 @@
 const { ActivityType } = require('discord.js');
-const { classifyGame, displayedMode, combinedMode } = require('./game-catalog');
+const { classifyGame, gameKey, displayedMode, combinedMode } = require('./game-catalog');
 
 const JAM_JOIN_MS = 60_000;
 const JAM_SWITCH_MS = 6000;
@@ -58,7 +58,23 @@ function collectActivity(people) {
       sessions.sharedGame = { type: 'sharedGame', participants, ...first.game, mode: combinedMode(first.game, second.game) };
     }
   }
-  return { sessions, matchingTracks: sameTrack(first.track, second.track) };
+  const sharedStreams = sharedChannel ? people.filter((person) => person.voice.streaming)
+    .map(({ id, game }) => ({ id, game, channelId: sharedChannel })) : [];
+  return { sessions, sharedStreams, matchingTracks: sameTrack(first.track, second.track) };
+}
+
+function viewingActivity(streams, selection, participants) {
+  if (!selection) return null;
+  const stream = streams.find(({ id, channelId }) => id === selection.streamerId && channelId === selection.channelId);
+  if (!stream) return null;
+  const matching = gameKey(stream.game?.name) === gameKey(selection.name);
+  if (!matching && selection.automaticTitle) return null;
+  const info = classifyGame(selection.name);
+  return {
+    type: 'viewedGame', name: info.title, channelId: stream.channelId, streamerId: stream.id, participants,
+    applicationId: matching ? stream.game.applicationId : null,
+    mode: info.multiplayerOnly ? 'multiplayer' : selection.mode ?? (matching ? stream.game.mode : null) ?? 'unknown',
+  };
 }
 
 function sameTrack(first, second) {
@@ -94,4 +110,4 @@ function nextJam(jam, matchingTracks, at) {
   return jam;
 }
 
-module.exports = { collectActivity, presenceActivities, containsSpotifyLink, startJam, nextJam };
+module.exports = { collectActivity, presenceActivities, viewingActivity, containsSpotifyLink, startJam, nextJam };
