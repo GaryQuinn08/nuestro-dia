@@ -95,7 +95,7 @@ const firebaseConfig = {
     me: savedMe,
     day: todayISO(), tab: 'hoy', sub: 'cartas',
     evCat: 'comida', wf: 'all', wkf: 'all', tf: 'all', yearly: false, pinLetter: true,
-    sagaEdit: null, sagaOpen: {}, uid: null, armed: null, pickId: null, ties: {}, editingRev: null
+    sagaEdit: null, sagaOpen: {}, wView: null, uid: null, armed: null, pickId: null, ties: {}, editingRev: null
   };
   var db = null, auth = null, unsubs = [], armTimer = 0, toastTimer = 0, pickTimer = 0;
 
@@ -1191,14 +1191,105 @@ const firebaseConfig = {
 
     var sagas = {}, placed = {};
     S.watch.forEach(function (w) { if (w.saga) (sagas[w.saga] = sagas[w.saga] || []).push(w); });
+    ul.className = 'list mosaic';
     list.forEach(function (w) {
-      if (!w.saga) { ul.append(buildItem(w)); return; }
+      if (!w.saga) { ul.append(buildTile(w)); return; }
       if (placed[w.saga]) return;
       placed[w.saga] = true;
-      if (gameToRate && sagas[w.saga].some(function (item) { return item.id === gameToRate; })) S.sagaOpen[w.saga] = true;
-      ul.append(buildSaga(w.saga, sagas[w.saga], buildItem));
+      ul.append(buildSagaTile(w.saga, sagaOrder(sagas[w.saga], sagaMode(w.saga))));
     });
+    if (gameToRate) {
+      var gw = S.watch.filter(function (x) { return x.id === gameToRate; })[0];
+      if (gw) S.wView = { type: 'item', id: gw.id, back: null };
+    }
+    renderWatchDialog(buildItem);
     if (S.tab === 'ver' && S.uid) focusGameForRating();
+  }
+
+  /* ---------- Mosaicos del catálogo ---------- */
+  function statusLabel(st) {
+    var f = WSTAT.filter(function (x) { return x[0] === st; })[0];
+    return f ? f[1] : '';
+  }
+  function openView(v) { S.wView = v; renderWatch(); }
+
+  function buildTile(w, back) {
+    var status = w.status || 'por-ver', mc = calcMetacritic(w);
+    var inProg = status === 'viendo' && (w.kind === 'serie' || w.kind === 'anime');
+    return h('li', { class: 'tile' },
+      h('button', { type: 'button', class: 'tile-btn', 'aria-label': 'Abrir ' + w.title,
+        onclick: function () { openView({ type: 'item', id: w.id, back: back || null }); } },
+        h('div', { class: 'tile-cover' },
+          w.cover ? h('img', { class: 'tile-img', src: w.cover, alt: '', loading: 'lazy' }) : h('div', { class: 'tile-ph', text: KINDS[w.kind] || 'Título' }),
+          h('div', { class: 'tile-badges' },
+            h('span', { class: 'tile-st st-' + status, text: statusLabel(status) }),
+            status === 'terminado' && mc.avg !== null ? h('span', { class: 'tile-sc ' + mc.cls, text: String(mc.avg) }) : null),
+          inProg ? h('span', { class: 'tile-prog', text: 'T' + (w.season || 1) + ' · E' + (w.ep || 0) }) : null),
+        h('div', { class: 'tile-info' },
+          h('h3', { class: 'tile-title', text: w.title }),
+          h('p', { class: 'tile-meta', text: [KINDS[w.kind] || 'Serie', w.platform].filter(Boolean).join(' · ') }))));
+  }
+
+  function buildSagaTile(name, ordered) {
+    var done = ordered.filter(function (w) { return w.status === 'terminado'; }).length;
+    var covers = ordered.filter(function (w) { return w.cover; }).slice(0, 4).map(function (w) { return w.cover; });
+    return h('li', { class: 'tile tile-saga' },
+      h('button', { type: 'button', class: 'tile-btn', 'aria-label': 'Abrir saga ' + name,
+        onclick: function () { openView({ type: 'saga', name: name }); } },
+        h('div', { class: 'tile-cover' },
+          covers.length
+            ? h('div', { class: 'tile-collage c' + covers.length }, covers.map(function (c) { return h('img', { src: c, alt: '', loading: 'lazy' }); }))
+            : h('div', { class: 'tile-ph', text: '📚' }),
+          h('div', { class: 'tile-badges' }, h('span', { class: 'tile-st st-saga', text: '📚 ' + ordered.length })),
+          h('span', { class: 'tile-bar' }, h('i', { style: 'width:' + Math.round(done * 100 / ordered.length) + '%' }))),
+        h('div', { class: 'tile-info' },
+          h('h3', { class: 'tile-title', text: name }),
+          h('p', { class: 'tile-meta', text: ordered.length + ' ' + pl(ordered.length, 'título', 'títulos') + ' · ' + done + ' ✓' }))));
+  }
+
+  /* ---------- Ficha (ventana) de un título o de una saga ---------- */
+  var wdKeyBound = false;
+  function closeView() { S.wView = null; S.sagaEdit = null; renderWatch(); }
+
+  function renderWatchDialog(buildItem) {
+    var box = document.getElementById('w-dialog');
+    if (!box) {
+      box = h('div', { id: 'w-dialog', class: 'wd', hidden: true });
+      document.body.append(box);
+    }
+    if (!wdKeyBound) {
+      wdKeyBound = true;
+      document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && S.wView) closeView(); });
+    }
+    var v = S.wView, item = null, members = null;
+    if (v && v.type === 'item') item = S.watch.filter(function (x) { return x.id === v.id; })[0] || null;
+    if (v && v.type === 'saga') members = S.watch.filter(function (x) { return x.saga === v.name; });
+    if (v && ((v.type === 'item' && !item) || (v.type === 'saga' && !members.length))) { S.wView = v = null; }
+
+    var oldBody = box.querySelector('.wd-body');
+    var key = v ? v.type + ':' + (v.id || v.name) : '';
+    var keep = oldBody && box.dataset.key === key ? oldBody.scrollTop : 0;
+    box.replaceChildren();
+    box.dataset.key = key;
+    document.body.classList.toggle('wd-open', !!v);
+    if (!v) { box.hidden = true; return; }
+    box.hidden = false;
+
+    var back = item && v.back && item.saga === v.back ? v.back : null;
+    var title = item ? item.title : '📚 ' + v.name;
+    var body = h('div', { class: 'wd-body' });
+    if (item) body.append(buildItem(item, 'div'));
+    else body.append(buildSagaBody(v.name, members));
+
+    box.append(
+      h('div', { class: 'wd-back', onclick: closeView }),
+      h('div', { class: 'wd-panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+        h('div', { class: 'wd-head' },
+          back ? h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Volver a la saga', onclick: function () { openView({ type: 'saga', name: back }); } }, '← 📚') : null,
+          h('p', { class: 'wd-title', text: title }),
+          h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Cerrar', onclick: closeView }, '✕')),
+        body));
+    body.scrollTop = keep;
   }
 
   /* ---------- Sagas: agrupar y ordenar (por cola o arrastrando) ---------- */
@@ -1260,51 +1351,64 @@ const firebaseConfig = {
       return Promise.all(ids.map(function (id, i) { return upd('watch', id, { sagaPos: i }); }));
     });
   }
-  function buildSaga(name, members, buildItem) {
+  function buildSagaBody(name, members) {
     var mode = sagaMode(name);
     var ordered = sagaOrder(members, mode);
-    var open = S.sagaOpen[name] !== false;
     var done = members.filter(function (w) { return w.status === 'terminado'; }).length;
-    var rows = h('ol', { class: 'saga-list' });
+    var grid = h('ol', { class: 'sg-grid' });
 
     ordered.forEach(function (w, i) {
-      var row = h('li', { class: 'saga-row', dataset: { id: w.id } });
-      var side = h('div', { class: 'saga-side' }, h('span', { class: 'saga-n', text: String(i + 1) }));
+      var li = h('li', { class: 'sg-tile', dataset: { id: w.id } });
+      var status = w.status || 'por-ver';
+      li.append(
+        h('button', { type: 'button', class: 'sg-open', 'aria-label': 'Abrir ' + w.title,
+          onclick: function () { openView({ type: 'item', id: w.id, back: name }); } },
+          h('div', { class: 'tile-cover' },
+            w.cover ? h('img', { class: 'tile-img', src: w.cover, alt: '', loading: 'lazy' }) : h('div', { class: 'tile-ph', text: KINDS[w.kind] || 'Título' }),
+            h('span', { class: 'sg-n', text: String(i + 1) }),
+            h('span', { class: 'sg-dot st-' + status, title: statusLabel(status) })),
+          h('span', { class: 'sg-t', text: w.title })));
+
       if (mode === 'manual') {
-        var handle = h('button', { type: 'button', class: 'saga-handle', 'aria-label': 'Arrastrar para reordenar', title: 'Arrastra' }, '⋮⋮');
+        var handle = h('button', { type: 'button', class: 'sg-handle', 'aria-label': 'Arrastrar para reordenar', title: 'Arrastra' }, '⋮⋮');
         handle.addEventListener('pointerdown', function (e) {
           e.preventDefault();
-          row.classList.add('dragging');
-          rows.classList.add('drag');
-          var lastY = e.clientY, raf = 0;
+          li.classList.add('dragging');
+          var scroller = grid.closest('.wd-body');
+          var lastX = e.clientX, lastY = e.clientY, raf = 0;
           var place = function () {
-            var sibs = Array.prototype.slice.call(rows.children).filter(function (x) { return x !== row; });
-            var before = null;
-            for (var k = 0; k < sibs.length; k++) {
-              var r = sibs[k].getBoundingClientRect();
-              if (lastY < r.top + r.height / 2) { before = sibs[k]; break; }
-            }
-            if (before) { if (row.nextSibling !== before) rows.insertBefore(row, before); }
-            else if (rows.lastChild !== row) rows.append(row);
+            var best = null, bd = Infinity;
+            Array.prototype.forEach.call(grid.children, function (sib) {
+              if (sib === li) return;
+              var r = sib.getBoundingClientRect();
+              var dx = lastX - (r.left + r.width / 2), dy = lastY - (r.top + r.height / 2);
+              var d = dx * dx + dy * dy;
+              if (d < bd) { bd = d; best = { el: sib, r: r }; }
+            });
+            if (!best) return;
+            var before = lastY < best.r.top ? true : lastY > best.r.bottom ? false : lastX < best.r.left + best.r.width / 2;
+            var target = before ? best.el : best.el.nextSibling;
+            if (target !== li && li.nextSibling !== target) grid.insertBefore(li, target);
           };
-          // Si el dedo llega al borde de la pantalla, se desplaza sola.
+          // Si el dedo llega al borde de la ventana, se desplaza sola.
           var tick = function () {
-            var vh = window.innerHeight, edge = 90;
-            if (lastY < edge) window.scrollBy(0, -Math.ceil((edge - lastY) / 6));
-            else if (lastY > vh - edge) window.scrollBy(0, Math.ceil((lastY - (vh - edge)) / 6));
+            if (scroller) {
+              var sr = scroller.getBoundingClientRect(), edge = 70;
+              if (lastY < sr.top + edge) scroller.scrollTop -= Math.ceil((sr.top + edge - lastY) / 5);
+              else if (lastY > sr.bottom - edge) scroller.scrollTop += Math.ceil((lastY - (sr.bottom - edge)) / 5);
+            }
             place();
             raf = requestAnimationFrame(tick);
           };
           raf = requestAnimationFrame(tick);
-          var move = function (ev) { lastY = ev.clientY; place(); };
+          var move = function (ev) { lastX = ev.clientX; lastY = ev.clientY; place(); };
           var up = function () {
             cancelAnimationFrame(raf);
-            rows.classList.remove('drag');
             window.removeEventListener('pointermove', move);
             window.removeEventListener('pointerup', up);
             window.removeEventListener('pointercancel', up);
-            row.classList.remove('dragging');
-            saveSagaOrder(Array.prototype.slice.call(rows.children).map(function (x) { return x.dataset.id; }));
+            li.classList.remove('dragging');
+            saveSagaOrder(Array.prototype.map.call(grid.children, function (x) { return x.dataset.id; }));
           };
           window.addEventListener('pointermove', move);
           window.addEventListener('pointerup', up);
@@ -1319,28 +1423,23 @@ const firebaseConfig = {
             saveSagaOrder(ids);
           };
         };
-        side.append(handle,
-          h('button', { type: 'button', class: 'saga-mv', 'aria-label': 'Subir', onclick: step(-1) }, '▲'),
-          h('button', { type: 'button', class: 'saga-mv', 'aria-label': 'Bajar', onclick: step(1) }, '▼'));
+        li.append(h('div', { class: 'sg-tools' },
+          h('button', { type: 'button', class: 'sg-mv', 'aria-label': 'Mover antes', onclick: step(-1) }, '◀'),
+          handle,
+          h('button', { type: 'button', class: 'sg-mv', 'aria-label': 'Mover después', onclick: step(1) }, '▶')));
       }
-      row.append(side, buildItem(w, 'div'));
-      rows.append(row);
+      grid.append(li);
     });
 
-    return h('li', { class: 'saga' },
-      h('div', { class: 'saga-head' },
-        h('button', { type: 'button', class: 'saga-title', 'aria-expanded': String(open),
-          onclick: function () { S.sagaOpen[name] = !open; renderWatch(); } },
-          h('span', { text: (open ? '▾ ' : '▸ ') + '📚 ' + name }),
-          h('small', { text: members.length + ' ' + pl(members.length, 'título', 'títulos') + ' · ' + done + ' ' + pl(done, 'terminado', 'terminados') })),
-        h('div', { class: 'seg', role: 'group', 'aria-label': 'Orden de la saga' },
-          [['cola', 'Por cola'], ['manual', 'Arrastrar']].map(function (m) {
-            return h('button', { type: 'button', class: 'seg-b' + (mode === m[0] ? ' on' : ''), 'aria-pressed': String(mode === m[0]),
-              onclick: function () { if (mode !== m[0]) setSagaMode(name, m[0]); } }, m[1]);
-          }))
-      ),
-      open ? rows : null
-    );
+    return h('div', { class: 'sg' },
+      h('p', { class: 'sg-sum', text: members.length + ' ' + pl(members.length, 'título', 'títulos') + ' · ' + done + ' ' + pl(done, 'terminado', 'terminados') }),
+      h('div', { class: 'seg', role: 'group', 'aria-label': 'Orden de la saga' },
+        [['cola', 'Por cola'], ['manual', 'Arrastrar']].map(function (m) {
+          return h('button', { type: 'button', class: 'seg-b' + (mode === m[0] ? ' on' : ''), 'aria-pressed': String(mode === m[0]),
+            onclick: function () { if (mode !== m[0]) setSagaMode(name, m[0]); } }, m[1]);
+        })),
+      mode === 'manual' ? h('p', { class: 'sg-hint', text: 'Arrastra ⋮⋮ o usa ◀ ▶ para ordenar.' }) : h('p', { class: 'sg-hint', text: 'Van en el orden en que los agregaste a la saga.' }),
+      grid);
   }
 
   function stepper(label, val, min, fn) {
