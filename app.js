@@ -1254,7 +1254,7 @@ const firebaseConfig = {
   function renderWatchDialog(buildItem) {
     var box = document.getElementById('w-dialog');
     if (!box) {
-      box = h('div', { id: 'w-dialog', class: 'wd', hidden: true });
+      box = h('div', { id: 'w-dialog', class: 'dlg', hidden: true });
       document.body.append(box);
     }
     if (!wdKeyBound) {
@@ -1266,27 +1266,27 @@ const firebaseConfig = {
     if (v && v.type === 'saga') members = S.watch.filter(function (x) { return x.saga === v.name; });
     if (v && ((v.type === 'item' && !item) || (v.type === 'saga' && !members.length))) { S.wView = v = null; }
 
-    var oldBody = box.querySelector('.wd-body');
+    var oldBody = box.querySelector('.dlg-body');
     var key = v ? v.type + ':' + (v.id || v.name) : '';
     var keep = oldBody && box.dataset.key === key ? oldBody.scrollTop : 0;
     box.replaceChildren();
     box.dataset.key = key;
-    document.body.classList.toggle('wd-open', !!v);
+    document.body.classList.toggle('dlg-open', !!v);
     if (!v) { box.hidden = true; return; }
     box.hidden = false;
 
     var back = item && v.back && item.saga === v.back ? v.back : null;
     var title = item ? item.title : '📚 ' + v.name;
-    var body = h('div', { class: 'wd-body' });
+    var body = h('div', { class: 'dlg-body' });
     if (item) body.append(buildItem(item, 'div'));
     else body.append(buildSagaBody(v.name, members));
 
     box.append(
-      h('div', { class: 'wd-back', onclick: closeView }),
-      h('div', { class: 'wd-panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
-        h('div', { class: 'wd-head' },
+      h('div', { class: 'dlg-back', onclick: closeView }),
+      h('div', { class: 'dlg-panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+        h('div', { class: 'dlg-head' },
           back ? h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Volver a la saga', onclick: function () { openView({ type: 'saga', name: back }); } }, '← 📚') : null,
-          h('p', { class: 'wd-title', text: title }),
+          h('p', { class: 'dlg-title', text: title }),
           h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Cerrar', onclick: closeView }, '✕')),
         body));
     body.scrollTop = keep;
@@ -1374,7 +1374,7 @@ const firebaseConfig = {
         handle.addEventListener('pointerdown', function (e) {
           e.preventDefault();
           li.classList.add('dragging');
-          var scroller = grid.closest('.wd-body');
+          var scroller = grid.closest('.dlg-body');
           var lastX = e.clientX, lastY = e.clientY, raf = 0;
           var place = function () {
             var best = null, bd = Infinity;
