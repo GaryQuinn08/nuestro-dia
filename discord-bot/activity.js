@@ -9,7 +9,9 @@ function presenceActivities(presence) {
   const activities = presence?.activities ?? [];
   const spotify = activities.find((activity) =>
     activity.type === ActivityType.Listening && activity.name === 'Spotify');
-  const game = activities.find((activity) => activity.type === ActivityType.Playing);
+  const netflix = activities.find((activity) => /^(?:netflix|watching netflix)$/i.test(activity.name?.trim()) &&
+    [ActivityType.Watching, ActivityType.Playing].includes(activity.type));
+  const game = activities.find((activity) => activity.type === ActivityType.Playing && activity !== netflix);
   return {
     track: spotify ? {
       name: spotify.details || null,
@@ -18,6 +20,7 @@ function presenceActivities(presence) {
       playbackStartedAt: spotify.timestamps?.start?.getTime() ?? null,
     } : null,
     game: game ? { name: game.name, applicationId: game.applicationId || null, mode: displayedMode(game, classifyGame(game.name)) } : null,
+    media: netflix ? { service: 'Netflix', name: netflix.details?.trim().slice(0, 120) || 'Netflix' } : null,
   };
 }
 
@@ -59,8 +62,20 @@ function collectActivity(people) {
     }
   }
   const sharedStreams = sharedChannel ? people.filter((person) => person.voice.streaming)
-    .map(({ id, game }) => ({ id, game, channelId: sharedChannel })) : [];
-  return { sessions, sharedStreams, matchingTracks: sameTrack(first.track, second.track) };
+    .map(({ id, game, media }) => ({ id, game, media, channelId: sharedChannel })) : [];
+  return { sessions, sharedStreams, sharedChannel, matchingTracks: sameTrack(first.track, second.track) };
+}
+
+function matchesStream(stream, selection) {
+  return Boolean(selection && stream.id === selection.streamerId && stream.channelId === selection.channelId);
+}
+
+function mediaActivity(streams, selection, ignored, participants) {
+  const manual = streams.find((stream) => matchesStream(stream, selection));
+  const stream = manual ?? streams.find((candidate) => candidate.media && !matchesStream(candidate, ignored));
+  if (!stream) return null;
+  const { name, service } = manual ? selection : stream.media;
+  return { type: 'viewedMedia', name, service, participants, channelId: stream.channelId, streamerId: stream.id };
 }
 
 function viewingActivity(streams, selection, participants) {
@@ -110,4 +125,4 @@ function nextJam(jam, matchingTracks, at) {
   return jam;
 }
 
-module.exports = { collectActivity, presenceActivities, viewingActivity, containsSpotifyLink, startJam, nextJam };
+module.exports = { collectActivity, presenceActivities, viewingActivity, mediaActivity, matchesStream, containsSpotifyLink, startJam, nextJam };
