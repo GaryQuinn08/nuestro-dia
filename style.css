@@ -489,3 +489,21 @@ body.dlg-open{overflow:hidden}
 .sg-handle{touch-action:none;cursor:grab;border:0;background:var(--rose-a);color:var(--rose);border-radius:8px;padding:5px 10px;font-size:1rem;line-height:1}
 .sg-mv{border:0;background:none;color:var(--ink-3);font-size:.8rem;padding:6px 8px;cursor:pointer}
 .sg-tile.dragging{opacity:.8;outline:2px solid var(--rose);outline-offset:3px;border-radius:12px}
+
+/* quién lo agregó */
+.tile-by{position:absolute;right:7px;bottom:7px;width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;font:700 .72rem var(--body);color:#121014;border:2px solid rgba(19,15,23,.85)}
+.tile-by.by-a,.w-by.by-a::before{background:var(--violet)}
+.tile-by.by-b,.w-by.by-b::before{background:var(--rose)}
+.tile-prog{text-align:left;padding-left:10px;padding-right:38px}
+.w-by{margin-top:2px;color:var(--ink-3);font-size:.78rem;display:flex;align-items:center;gap:6px}
+.w-by.by-a::before,.w-by.by-b::before{content:'';width:8px;height:8px;border-radius:50%}
+/* editar saga */
+.sg-top{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.sg-edit{display:grid;gap:8px;padding:12px;border:1px solid var(--line-2);border-radius:14px;background:var(--bg)}
+.sg-lab{font-size:.7rem;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-3)}
+.sg-emojis{display:flex;flex-wrap:wrap;gap:6px}
+.sg-em{min-width:40px;height:40px;padding:0 8px;border:1px solid var(--line);border-radius:12px;background:none;font-size:1.15rem;cursor:pointer}
+.sg-em.none{font-size:.78rem;color:var(--ink-2)}
+.sg-em.on{border-color:var(--rose);background:var(--rose-a)}
+.sg-emoji-in{max-width:150px}
+.sg-edit-btns{display:flex;gap:8px;flex-wrap:wrap}

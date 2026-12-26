@@ -1,6 +1,6 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signOut } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
-import { getFirestore, collection, doc, setDoc, writeBatch, serverTimestamp, query, orderBy, limit, onSnapshot } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import { getFirestore, collection, doc, setDoc, writeBatch, serverTimestamp, deleteField, query, orderBy, limit, onSnapshot } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
 const firebaseConfig = {
   apiKey: 'AIzaSyAZQFSKasHuCwg1I--hrvfT75nQJvdAyxU',
@@ -95,7 +95,7 @@ const firebaseConfig = {
     me: savedMe,
     day: todayISO(), tab: 'hoy', sub: 'cartas',
     evCat: 'comida', wf: 'all', wkf: 'all', tf: 'all', yearly: false, pinLetter: true,
-    sagaEdit: null, sagaOpen: {}, wView: null, uid: null, armed: null, pickId: null, ties: {}, editingRev: null
+    sagaEdit: null, sagaRename: null, sagaOpen: {}, wView: null, uid: null, armed: null, pickId: null, ties: {}, editingRev: null
   };
   var db = null, auth = null, unsubs = [], armTimer = 0, toastTimer = 0, pickTimer = 0;
 
@@ -158,7 +158,7 @@ const firebaseConfig = {
 
   function activityUpdateAction(col, data) {
     var changed = Object.keys(data);
-    if (!changed.length || (col === 'watch' && changed.every(function (key) { return key === 'sagaPos'; })) ||
+    if (!changed.length || (col === 'watch' && changed.every(function (key) { return key === 'sagaPos' || key === 'saga' || key === 'sagaAt'; })) ||
         (col === 'letters' && changed.every(function (key) { return key === 'pinned'; }))) return '';
     if (col === 'todos' && typeof data.done === 'boolean') return data.done ? 'completed' : 'reopened';
     if ((col === 'watch' && data.status === 'terminado') || (col === 'plans' && data.status === 'hecha') ||
@@ -1163,6 +1163,7 @@ const firebaseConfig = {
           h('div', {},
             h('h3', { class: 'w-title', text: w.title }),
             h('p', { class: 'w-meta', text: [KINDS[w.kind] || 'Serie', w.platform].filter(Boolean).join(' · ') }),
+            addedText(w) ? h('p', { class: 'w-by' + (addedBy(w) ? ' by-' + w.by : ''), text: addedText(w) }) : null,
             sagaControl(w),
             h('div', { class: 'w-controls', style: 'margin-top:10px' },
               h('div', { class: 'seg', role: 'group', 'aria-label': 'Estado' }, WSTAT.map(function (s) {
@@ -1213,6 +1214,16 @@ const firebaseConfig = {
   }
   function openView(v) { S.wView = v; renderWatch(); }
 
+  function addedBy(w) { return w.by === 'a' || w.by === 'b'; }
+  function addedText(w) {
+    var t = addedBy(w) ? 'Agregó ' + nm(w.by) : '';
+    if (typeof w.createdAt === 'number' && w.createdAt > 1e11) {
+      var d = new Date(w.createdAt).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' });
+      t = t ? t + ' · ' + d : 'Agregado el ' + d;
+    }
+    return t;
+  }
+
   function buildTile(w, back) {
     var status = w.status || 'por-ver', mc = calcMetacritic(w);
     var inProg = status === 'viendo' && (w.kind === 'serie' || w.kind === 'anime');
@@ -1224,6 +1235,7 @@ const firebaseConfig = {
           h('div', { class: 'tile-badges' },
             h('span', { class: 'tile-st st-' + status, text: statusLabel(status) }),
             status === 'terminado' && mc.avg !== null ? h('span', { class: 'tile-sc ' + mc.cls, text: String(mc.avg) }) : null),
+          addedBy(w) ? h('span', { class: 'tile-by by-' + w.by, title: 'Agregó ' + nm(w.by), text: nm(w.by).charAt(0).toUpperCase() }) : null,
           inProg ? h('span', { class: 'tile-prog', text: 'T' + (w.season || 1) + ' · E' + (w.ep || 0) }) : null),
         h('div', { class: 'tile-info' },
           h('h3', { class: 'tile-title', text: w.title }),
@@ -1239,8 +1251,8 @@ const firebaseConfig = {
         h('div', { class: 'tile-cover' },
           covers.length
             ? h('div', { class: 'tile-collage c' + covers.length }, covers.map(function (c) { return h('img', { src: c, alt: '', loading: 'lazy' }); }))
-            : h('div', { class: 'tile-ph', text: '📚' }),
-          h('div', { class: 'tile-badges' }, h('span', { class: 'tile-st st-saga', text: '📚 ' + ordered.length })),
+            : h('div', { class: 'tile-ph', text: sagaIcon(name) || name }),
+          h('div', { class: 'tile-badges' }, h('span', { class: 'tile-st st-saga', text: (sagaIcon(name) ? sagaIcon(name) + ' ' : '') + ordered.length })),
           h('span', { class: 'tile-bar' }, h('i', { style: 'width:' + Math.round(done * 100 / ordered.length) + '%' }))),
         h('div', { class: 'tile-info' },
           h('h3', { class: 'tile-title', text: name }),
@@ -1249,7 +1261,7 @@ const firebaseConfig = {
 
   /* ---------- Ficha (ventana) de un título o de una saga ---------- */
   var wdKeyBound = false;
-  function closeView() { S.wView = null; S.sagaEdit = null; renderWatch(); }
+  function closeView() { S.wView = null; S.sagaEdit = null; S.sagaRename = null; renderWatch(); }
 
   function renderWatchDialog(buildItem) {
     var box = document.getElementById('w-dialog');
@@ -1276,7 +1288,7 @@ const firebaseConfig = {
     box.hidden = false;
 
     var back = item && v.back && item.saga === v.back ? v.back : null;
-    var title = item ? item.title : '📚 ' + v.name;
+    var title = item ? item.title : sagaLabel(v.name);
     var body = h('div', { class: 'dlg-body' });
     if (item) body.append(buildItem(item, 'div'));
     else body.append(buildSagaBody(v.name, members));
@@ -1285,7 +1297,7 @@ const firebaseConfig = {
       h('div', { class: 'dlg-back', onclick: closeView }),
       h('div', { class: 'dlg-panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
         h('div', { class: 'dlg-head' },
-          back ? h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Volver a la saga', onclick: function () { openView({ type: 'saga', name: back }); } }, '← 📚') : null,
+          back ? h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Volver a la saga', onclick: function () { openView({ type: 'saga', name: back }); } }, '← ' + (sagaIcon(back) || 'Saga')) : null,
           h('p', { class: 'dlg-title', text: title }),
           h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Cerrar', onclick: closeView }, '✕')),
         body));
@@ -1293,6 +1305,12 @@ const firebaseConfig = {
   }
 
   /* ---------- Sagas: agrupar y ordenar (por cola o arrastrando) ---------- */
+  var SAGA_EMOJIS = ['📚', '🎬', '🍿', '⭐', '💖', '🎮', '👾', '🌸', '🧙', '🚀', '⚔️', '👻', '🏹', '🦇'];
+  function sagaIcon(name) {
+    var m = S.settings.sagaMeta && S.settings.sagaMeta[name];
+    return m && typeof m.emoji === 'string' ? m.emoji : '📚';
+  }
+  function sagaLabel(name) { var e = sagaIcon(name); return e ? e + ' ' + name : name; }
   function sagaMode(name) { return (S.settings.sagaModes && S.settings.sagaModes[name]) || 'cola'; }
   function sagaOrder(members, mode) {
     var at = function (w) { return w.sagaAt || w.createdAt || 0; };
@@ -1314,7 +1332,7 @@ const firebaseConfig = {
     var chip = h('button', {
       type: 'button', class: 'saga-chip' + (w.saga ? ' on' : ''),
       onclick: function () { S.sagaEdit = editing ? null : w.id; renderWatch(); }
-    }, w.saga ? '📚 ' + w.saga : '＋ Saga');
+    }, w.saga ? sagaLabel(w.saga) : '＋ Saga');
     if (!editing) return chip;
     var inp = h('input', { type: 'text', maxlength: '60', placeholder: 'Nombre de la saga', value: w.saga || '', list: 'saga-names' });
     var dl = h('datalist', { id: 'saga-names' }, sagaNames().map(function (n) { return h('option', { value: n }); }));
@@ -1351,6 +1369,61 @@ const firebaseConfig = {
       return Promise.all(ids.map(function (id, i) { return upd('watch', id, { sagaPos: i }); }));
     });
   }
+  function saveSagaEdit(oldName, members, newName, emoji) {
+    var renamed = newName !== oldName;
+    var mode = sagaMode(oldName);
+    var patch = { sagaModes: {}, sagaMeta: {} };
+    S.settings.sagaModes = S.settings.sagaModes || {};
+    S.settings.sagaMeta = S.settings.sagaMeta || {};
+    patch.sagaMeta[newName] = { emoji: emoji };
+    patch.sagaModes[newName] = mode;
+    S.settings.sagaMeta[newName] = { emoji: emoji };
+    S.settings.sagaModes[newName] = mode;
+    if (renamed) {
+      patch.sagaMeta[oldName] = deleteField();
+      patch.sagaModes[oldName] = deleteField();
+      delete S.settings.sagaMeta[oldName];
+      delete S.settings.sagaModes[oldName];
+      members.forEach(function (m) { m.saga = newName; });   // se ve al instante; Firestore lo confirma enseguida
+      S.wView = { type: 'saga', name: newName };
+    }
+    S.sagaRename = null;
+    renderWatch();
+    run(function () {
+      var jobs = renamed ? members.map(function (m) { return upd('watch', m.id, { saga: newName }); }) : [];
+      return Promise.all(jobs).then(function () { return setDoc(doc(db, 'settings', 'config'), patch, { merge: true }); });
+    });
+  }
+
+  function sagaEditForm(name, members) {
+    var chosen = sagaIcon(name);
+    var inp = h('input', { type: 'text', maxlength: '60', value: name, 'aria-label': 'Nombre de la saga' });
+    var custom = h('input', { type: 'text', maxlength: '8', class: 'sg-emoji-in', placeholder: 'Otro emoji', 'aria-label': 'Escribe tu propio emoji' });
+    var chips = h('div', { class: 'sg-emojis' });
+    function paint() {
+      chips.replaceChildren();
+      SAGA_EMOJIS.forEach(function (e) {
+        chips.append(h('button', { type: 'button', class: 'sg-em' + (chosen === e ? ' on' : ''), 'aria-pressed': String(chosen === e),
+          onclick: function () { chosen = e; custom.value = ''; paint(); } }, e));
+      });
+      chips.append(h('button', { type: 'button', class: 'sg-em none' + (chosen === '' ? ' on' : ''), 'aria-pressed': String(chosen === ''),
+        onclick: function () { chosen = ''; custom.value = ''; paint(); } }, 'Sin emoji'));
+    }
+    custom.addEventListener('input', function () { if (custom.value.trim()) { chosen = custom.value.trim(); paint(); } });
+    paint();
+    return h('div', { class: 'sg-edit' },
+      h('label', { class: 'sg-lab', text: 'Nombre' }), inp,
+      h('label', { class: 'sg-lab', text: 'Emoji' }), chips, custom,
+      h('div', { class: 'sg-edit-btns' },
+        h('button', { type: 'button', class: 'btn sm', onclick: function () {
+          var n = inp.value.replace(/\s+/g, ' ').trim();
+          if (!n) { toast('Escribe un nombre para la saga.'); return; }
+          if (n !== name && S.watch.some(function (x) { return x.saga === n; }) && !confirm('Ya existe una saga llamada «' + n + '». ¿Unirlas?')) return;
+          saveSagaEdit(name, members, n, chosen);
+        } }, 'Guardar'),
+        h('button', { type: 'button', class: 'btn ghost sm', onclick: function () { S.sagaRename = null; renderWatch(); } }, 'Cancelar')));
+  }
+
   function buildSagaBody(name, members) {
     var mode = sagaMode(name);
     var ordered = sagaOrder(members, mode);
@@ -1431,8 +1504,12 @@ const firebaseConfig = {
       grid.append(li);
     });
 
+    var editing = S.sagaRename === name;
     return h('div', { class: 'sg' },
-      h('p', { class: 'sg-sum', text: members.length + ' ' + pl(members.length, 'título', 'títulos') + ' · ' + done + ' ' + pl(done, 'terminado', 'terminados') }),
+      h('div', { class: 'sg-top' },
+        h('p', { class: 'sg-sum', text: members.length + ' ' + pl(members.length, 'título', 'títulos') + ' · ' + done + ' ' + pl(done, 'terminado', 'terminados') }),
+        h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Editar saga', onclick: function () { S.sagaRename = editing ? null : name; renderWatch(); } }, '✏️ Editar')),
+      editing ? sagaEditForm(name, members) : null,
       h('div', { class: 'seg', role: 'group', 'aria-label': 'Orden de la saga' },
         [['cola', 'Por cola'], ['manual', 'Arrastrar']].map(function (m) {
           return h('button', { type: 'button', class: 'seg-b' + (mode === m[0] ? ' on' : ''), 'aria-pressed': String(mode === m[0]),
@@ -2700,7 +2777,8 @@ const firebaseConfig = {
         var data = d.data();
         if (data.nameA) S.settings.nameA = data.nameA;
         if (data.nameB) S.settings.nameB = data.nameB;
-        if (data.sagaModes) S.settings.sagaModes = data.sagaModes;
+        S.settings.sagaModes = data.sagaModes || {};
+        S.settings.sagaMeta = data.sagaMeta || {};
         buildWho();
         renderAll();
       }
